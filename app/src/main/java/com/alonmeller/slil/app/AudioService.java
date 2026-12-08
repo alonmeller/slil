@@ -118,7 +118,9 @@ public final class AudioService extends Service {
                 .setContentIntent(tap)
                 .setOngoing(true)
                 .setShowWhen(false)
-                .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, Strings.get("notif_stop"), stop).build());
+                .addAction(new Notification.Action.Builder(
+                        android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat),
+                        Strings.get("notif_stop"), stop).build());
         return b.build();
     }
 

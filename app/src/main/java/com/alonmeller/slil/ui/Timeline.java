@@ -171,7 +171,7 @@ public class Timeline extends Widget {
         float l = leftOf ? fx - fw : fx;
         if (l > x + w || l + fw < x) return;
         g.fillRound(l, top, l + fw, top + fh, 2.5f * u, color);
-        g.fillRect(fx - (leftOf ? 0 : 0), top, fx + Math.max(1, u), y + rulerH(ui), color);
+        g.fillRect(fx, top, fx + Math.max(1, u), y + rulerH(ui), color);
         g.text(name, l + fw / 2, top + fh / 2, 8.5f * u, ui.theme.screen, Gfx.CENTER, Gfx.BOLD);
     }
 

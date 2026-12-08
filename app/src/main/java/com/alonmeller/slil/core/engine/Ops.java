@@ -50,8 +50,13 @@ public final class Ops {
 
     private static final int BLOCK = Const.MAX_BLOCK;
 
-    private static void exclusive(Engine e) {
-        if (!e.beginExclusive()) throw new IllegalStateException("The tape is busy");
+    /** Thrown when an operation needs the tape and it is moving. */
+    public static final class Busy extends IOException {
+        public Busy() { super("busy"); }
+    }
+
+    private static void exclusive(Engine e) throws IOException {
+        if (!e.beginExclusive()) throw new Busy();
     }
 
     /**

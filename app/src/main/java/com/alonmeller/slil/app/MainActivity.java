@@ -59,7 +59,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
 
     private Prefs prefs;
     private SessionStore store;
-    private Session session;
+    private volatile Session session;
     private Engine engine;
     private AudioIo io;
     private Panel panel;
@@ -69,8 +69,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
     private boolean micGranted;
     private File saveSource;
     private String saveName;
-    private int importTrack = -1, importSecond = -1;
-    private long importAt;
+    private int importTrack = -1;
     private boolean sessionZipImport;
     private Dialogs.Progress progress;
 
@@ -117,6 +116,35 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
             prefs.setSeenHelp(true);
             main.post(this::openHelp);
         }
+        handleIncoming(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncoming(intent);
+    }
+
+    /** A file was shared into the app, or opened with it. */
+    private void handleIncoming(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        Uri uri = null;
+        if (Intent.ACTION_SEND.equals(action)) {
+            android.os.Parcelable p = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (p instanceof Uri) uri = (Uri) p;
+        } else if (Intent.ACTION_VIEW.equals(action)) {
+            uri = intent.getData();
+        }
+        if (uri == null) return;
+        intent.setAction(null);
+        final Uri u = uri;
+        String type = intent.getType();
+        boolean zip = (type != null && type.contains("zip")) || String.valueOf(u).toLowerCase(Locale.US).endsWith(".zip");
+        main.post(() -> {
+            if (zip) importZip(u);
+            else { importTrack = -1; askImportTarget(u); }
+        });
     }
 
     @Override protected void onStart() {
@@ -184,7 +212,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         }
         getWindow().setStatusBarColor(panel.theme.panel);
         getWindow().setNavigationBarColor(panel.theme.panel);
-        panel.invalidate();
+        panel.relayout();
     }
 
     @Override public void onRequestPermissionsResult(int req, String[] perms, int[] granted) {
@@ -601,6 +629,8 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
                 });
             } catch (Ops.Cancelled c) {
                 error = "";
+            } catch (Ops.Busy b) {
+                error = Strings.get("err_busy");
             } catch (IOException | RuntimeException e) {
                 error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             }
@@ -706,38 +736,45 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
 
     private void startImport(Uri uri, int t1, int t2, long at) {
         importTrack = t1;
-        importSecond = t2;
-        importAt = at;
         runJob(Strings.get("import_reading"), pg -> {
             File a = engine.undoStack().newFile(".imp");
             File b = t2 >= 0 ? engine.undoStack().newFile(".imp") : null;
             File[] dst = b == null ? new File[] {a} : new File[] {a, b};
-            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
-                if (pfd == null) throw new IOException("cannot open");
-                long frames;
-                try (InputStream in = new FileInputStream(pfd.getFileDescriptor())) {
+            long frames = 0;
+            try {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new IOException("cannot open");
                     frames = Ops.wavToTape(in, dst, pg);
                 } catch (IOException notWav) {
+                    if (notWav instanceof Ops.Cancelled) throw notWav;
                     // Not a WAV: let the phone's own decoders have a go.
-                    try (android.os.ParcelFileDescriptor p2 = getContentResolver().openFileDescriptor(uri, "r")) {
-                        if (p2 == null) throw new IOException("cannot open");
-                        android.media.MediaExtractor ex = new android.media.MediaExtractor();
-                        try {
-                            ex.setDataSource(p2.getFileDescriptor());
-                            frames = Media.decodeToTape(ex, dst, pg);
-                        } finally {
-                            ex.release();
-                        }
-                    }
+                    frames = decodeWithPhone(uri, dst, pg);
                 }
                 if (frames <= 0) throw new IOException(Strings.get("import_bad"));
-            } catch (RuntimeException bad) {
+            } catch (Ops.Cancelled c) {
+                for (File f : dst) f.delete();
+                throw c;
+            } catch (IOException | RuntimeException bad) {
                 for (File f : dst) f.delete();
                 throw new IOException(Strings.get("import_bad"));
             }
             int[] tracks = b == null ? new int[] {t1} : new int[] {t1, t2};
             Ops.importToTracks(engine, tracks, dst, at);
         });
+    }
+
+    /** Decodes anything the phone can read (MP3, M4A, OGG, the audio of a video...). */
+    private long decodeWithPhone(Uri uri, File[] dst, Ops.Progress pg) throws IOException {
+        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+            if (pfd == null) throw new IOException("cannot open");
+            android.media.MediaExtractor ex = new android.media.MediaExtractor();
+            try {
+                ex.setDataSource(pfd.getFileDescriptor());
+                return Media.decodeToTape(ex, dst, pg);
+            } finally {
+                ex.release();
+            }
+        }
     }
 
     private void importZip(Uri uri) {
