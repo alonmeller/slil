@@ -32,15 +32,59 @@ public final class Dialogs {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, a.getResources().getDisplayMetrics());
     }
 
-    /** A list of choices; entries whose text starts with a space are shown dimmed and do nothing. */
+    /** A list of choices. */
     public static AlertDialog menu(Activity a, String title, List<String> items, OnPick onPick) {
+        return menu(a, title, null, items, onPick);
+    }
+
+    /**
+     * A list of choices with a line of explanation above it.
+     *
+     * The note goes in the dialog's title area on purpose: a message and a list
+     * both want the dialog's one content slot, and the message wins, so a
+     * dialog built with both shows no list at all.
+     */
+    public static AlertDialog menu(Activity a, String title, String note, List<String> items, OnPick onPick) {
         String[] arr = items.toArray(new String[0]);
-        AlertDialog d = new AlertDialog.Builder(a)
-                .setTitle(title)
-                .setItems(arr, (dlg, which) -> onPick.pick(which))
-                .create();
+        AlertDialog.Builder b = new AlertDialog.Builder(a);
+        if (note == null || note.isEmpty()) {
+            b.setTitle(title);
+        } else {
+            b.setCustomTitle(titleWithNote(a, title, note));
+        }
+        AlertDialog d = b.setItems(arr, (dlg, which) -> onPick.pick(which)).create();
         d.show();
         return d;
+    }
+
+    /** The dialog's own title look, with a quieter line of explanation under it. */
+    private static View titleWithNote(Activity a, String title, String note) {
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int side = dp(a, 24);
+        box.setPadding(side, dp(a, 18), side, dp(a, 8));
+        TextView t = new TextView(a);
+        t.setText(title);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        t.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        t.setTextColor(textColor(a, android.R.attr.textColorPrimary));
+        box.addView(t);
+        TextView n = new TextView(a);
+        n.setText(note);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        n.setTextColor(textColor(a, android.R.attr.textColorSecondary));
+        n.setPadding(0, dp(a, 6), 0, 0);
+        box.addView(n);
+        return box;
+    }
+
+    private static int textColor(Activity a, int attr) {
+        android.content.res.TypedArray ta = a.obtainStyledAttributes(new int[] {attr});
+        try {
+            return ta.getColor(0, Color.GRAY);
+        } finally {
+            ta.recycle();
+        }
     }
 
     public static void confirm(Activity a, String title, String message, String yes, Runnable onYes) {

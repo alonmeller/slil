@@ -75,7 +75,8 @@ public final class Strings {
         put("edit_trim", "Keep only this stretch", "השארת הקטע הזה בלבד");
         put("edit_duplicate", "Repeat it once more", "הכפלת הקטע");
         put("edit_insert", "Insert silence of the same length", "הוספת שקט באורך הקטע");
-        put("edit_one_track", "Only on one track…", "רק על ערוץ אחד…");
+        put("edit_only_track", "Only track %d", "רק ערוץ %d");
+        put("edit_one_note", "On this track alone. The other three keep their timing.", "על הערוץ הזה בלבד. שלושת האחרים לא זזים.");
         put("edit_all_note", "On all four tracks at once, so they stay in step.", "על ארבעת הערוצים יחד, כדי שיישארו מסונכרנים.");
         put("edit_hint", "Set A and B, then hold the tape window \u2014 or use the menu.", "הצב A ו-B, ואז לחיצה ארוכה על חלון הטייפ \u2014 או דרך התפריט.");
 
@@ -155,11 +156,10 @@ public final class Strings {
                 "Every phone delays sound a little on the way out and on the way in. Slil compensates automatically, and this test fine-tunes it for the way you are connected now (%s).\n\nPut the phone on a table in a quiet room, WITHOUT headphones, with the volume up. You will hear a few short bursts of noise.\n\nCurrent correction: %s ms",
                 "כל טלפון משהה מעט את הצליל ביציאה ובכניסה. סליל מפצה על כך אוטומטית, והבדיקה הזו מכווננת את הפיצוי לחיבור הנוכחי (%s).\n\nהנח את הטלפון על שולחן בחדר שקט, בלי אוזניות, עם ווליום גבוה. יישמעו כמה פרצי רעש קצרים.\n\nתיקון נוכחי: %s אלפיות שנייה");
         put("align_start", "Run the test", "הרצת הבדיקה");
-        put("align_reset", "Reset to 0", "איפוס ל-0");
         put("align_ok", "Aligned: correction is now %s ms.", "בוצע יישור: התיקון כעת %s אלפיות שנייה.");
         put("align_fail", "Could not hear the test sound clearly. Raise the volume, unplug headphones and try again in a quiet room.", "לא הצלחתי לשמוע את צליל הבדיקה בבירור. הגבר ווליום, נתק אוזניות ונסה שוב בחדר שקט.");
         put("align_need_mic", "The test needs the microphone.", "הבדיקה צריכה את המיקרופון.");
-        put("align_manual", "Adjust by hand (ms)", "כיוון ידני (אלפיות שנייה)");
+        put("align_manual", "By hand (ms)", "כיוון ידני (ms)");
         put("route_speaker", "phone speaker", "רמקול הטלפון");
         put("route_wired", "wired headphones", "אוזניות חוט");
         put("route_usb", "USB audio", "ממשק USB");

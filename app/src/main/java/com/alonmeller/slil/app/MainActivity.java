@@ -399,11 +399,12 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         if (io.inputChannels() > 1) {
             add(items, acts, Strings.get("track_input"), () -> pickInputChannel(t));
         }
+        // Editing comes before everything that throws audio away.
+        if (has) add(items, acts, Strings.get("track_erase"), () -> openEdit(t));
         add(items, acts, Strings.get("track_import"), () -> pickAudio(t));
         if (has) {
-            add(items, acts, Strings.get("track_clear"), () -> confirmTrack(t, "track_clear", () -> runJob(null, pg -> Ops.clearTrack(engine, t))));
-            add(items, acts, Strings.get("track_erase"), () -> openEdit(t));
             add(items, acts, Strings.get("track_reverse"), () -> runJob(Strings.get("working"), pg -> Ops.reverseTrack(engine, t)));
+            add(items, acts, Strings.get("track_clear"), () -> confirmTrack(t, "track_clear", () -> runJob(null, pg -> Ops.clearTrack(engine, t))));
             add(items, acts, Strings.get("track_merge"), () -> openMergeInto(t));
             add(items, acts, Strings.get("track_share"), () -> exportStem(t));
         }
@@ -435,17 +436,13 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
                 if (session.tracks[t].frames() == 0) continue;
                 final int k = t;
                 String nm = session.state.tracks[t].name;
-                add(items, acts, Strings.get("edit_one_track").replace("\u2026", "") + "  "
-                        + Strings.get("track_title", t + 1) + (nm == null || nm.isEmpty() ? "" : " \u00B7 " + nm), () -> openEdit(k));
+                add(items, acts, Strings.get("edit_only_track", t + 1)
+                        + (nm == null || nm.isEmpty() ? "" : " \u00B7 " + nm) + "\u2026", () -> openEdit(k));
             }
         }
         String title = (track < 0 ? Strings.get("edit_title") : Strings.get("edit_title_track", track + 1)) + "   " + span;
-        new android.app.AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(track < 0 ? Strings.get("edit_all_note") : null)
-                .setNegativeButton(Strings.get("cancel"), null)
-                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
-                .show();
+        String note = track < 0 ? Strings.get("edit_all_note") : Strings.get("edit_one_note");
+        Dialogs.menu(this, title, note, items, i -> acts.get(i).run());
     }
 
     private int[] allTracks() {
@@ -1026,28 +1023,27 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
     // ----------------------------------------------------------- alignment
 
     private void openAlign() {
-        String route = panel.inputName;
-        String body = Strings.get("align_text", route, ms(prefs.latencyOffset()));
-        List<String> items = new ArrayList<>();
-        List<Runnable> acts = new ArrayList<>();
-        add(items, acts, Strings.get("align_start"), this::runAlign);
-        add(items, acts, Strings.get("align_manual"), () -> Dialogs.text(this, Strings.get("align_manual"), ms(prefs.latencyOffset()), true, s -> {
+        String body = Strings.get("align_text", panel.inputName, ms(prefs.latencyOffset()));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(Strings.get("align_title"))
+                .setMessage(body)
+                .setPositiveButton(Strings.get("align_start"), (d, w) -> runAlign())
+                .setNeutralButton(Strings.get("align_manual"), (d, w) -> askAlignByHand())
+                .setNegativeButton(Strings.get("close"), null)
+                .show();
+    }
+
+    /** Typing the correction in by hand; zero puts it back to none. */
+    private void askAlignByHand() {
+        Dialogs.text(this, Strings.get("align_manual"), ms(prefs.latencyOffset()), true, s -> {
             try {
                 double v = Double.parseDouble(s.replace(',', '.'));
                 prefs.setLatencyOffset((int) Math.round(v * Const.SR / 1000.0));
                 toastText(Strings.get("align_ok", ms(prefs.latencyOffset())));
-            } catch (NumberFormatException ignored) { }
-        }));
-        add(items, acts, Strings.get("align_reset"), () -> {
-            prefs.setLatencyOffset(0);
-            toastText(Strings.get("align_ok", "0"));
+            } catch (NumberFormatException ignored) {
+                // Not a number: leave the correction as it was.
+            }
         });
-        new android.app.AlertDialog.Builder(this)
-                .setTitle(Strings.get("align_title"))
-                .setMessage(body)
-                .setNegativeButton(Strings.get("close"), null)
-                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
-                .show();
     }
 
     private void runAlign() {
