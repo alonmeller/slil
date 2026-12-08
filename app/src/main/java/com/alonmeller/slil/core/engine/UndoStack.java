@@ -22,7 +22,8 @@ import java.util.List;
  */
 public final class UndoStack {
     /** What kind of thing was done; the app shows a matching label. */
-    public static final int RECORD = 1, CLEAR = 2, MERGE = 3, IMPORT = 4, REVERSE = 5, ERASE = 6;
+    public static final int RECORD = 1, CLEAR = 2, MERGE = 3, IMPORT = 4, REVERSE = 5, ERASE = 6,
+            CUT = 7, TRIM = 8, DUPLICATE = 9, INSERT = 10;
 
     public abstract static class Action {
         public final int kind;

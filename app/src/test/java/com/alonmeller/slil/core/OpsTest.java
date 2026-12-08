@@ -83,6 +83,111 @@ public class OpsTest {
         assertTrue(Rig.maxDiff(a, rig.read(2), 0, a.length) == 0);
     }
 
+    @Test public void cutClosesTheGapOnEveryTrack() throws Exception {
+        float[] a = Rig.signal(4 * SR), b = Rig.sine(4 * SR, 300, 0.3);
+        rig.fill(0, a); rig.fill(1, b);
+        rig.s.state.markA = SR; rig.s.state.markB = 2 * SR; rig.s.state.loop = true;
+        Ops.cutRange(rig.e, new int[] {0, 1}, SR, 2 * SR, null);
+        float[] g0 = rig.read(0), g1 = rig.read(1);
+        assertEquals(3 * SR, g0.length);
+        assertEquals(3 * SR, g1.length);
+        // Before the cut, untouched apart from the cross-faded splice; after it,
+        // the second half has moved one second earlier, on both tracks together.
+        assertTrue(Rig.maxDiff(a, g0, 0, SR - 300) == 0);
+        for (int i = SR + 300; i < 3 * SR; i++) assertEquals(a[i + SR], g0[i], 0);
+        for (int i = SR + 300; i < 3 * SR; i++) assertEquals(b[i + SR], g1[i], 0);
+        // No click at the splice.
+        for (int i = SR - 400; i < SR + 400; i++) {
+            assertTrue("click at " + i, Math.abs(g0[i] - g0[i - 1]) < 0.1);
+        }
+        assertEquals("the marks no longer mean anything", -1, rig.s.state.markA);
+        assertFalse(rig.s.state.loop);
+        assertEquals(SR, rig.s.state.position);
+
+        assertTrue(rig.e.undo());
+        assertTrue(Rig.maxDiff(a, rig.read(0), 0, a.length) == 0);
+        assertTrue(Rig.maxDiff(b, rig.read(1), 0, b.length) == 0);
+        assertEquals(SR, rig.s.state.markA);
+        assertTrue(rig.s.state.loop);
+        assertTrue(rig.e.redo());
+        assertEquals(3 * SR, rig.read(0).length);
+    }
+
+    @Test public void trimKeepsOnlyTheMarkedStretch() throws Exception {
+        float[] a = Rig.signal(4 * SR);
+        rig.fill(0, a);
+        Ops.trimTo(rig.e, new int[] {0}, SR, 3 * SR, null);
+        float[] got = rig.read(0);
+        assertEquals(2 * SR, got.length);
+        for (int i = 300; i < 2 * SR - 300; i++) assertEquals(a[i + SR], got[i], 0);
+        // Both new edges fade in and out instead of starting on a jump.
+        assertTrue(Math.abs(got[0]) < Math.abs(a[SR]) * 0.1 + 1e-4);
+        assertTrue(Math.abs(got[got.length - 1]) < 0.02);
+        assertEquals(0, rig.s.state.position);
+        assertTrue(rig.e.undo());
+        assertEquals(4 * SR, rig.read(0).length);
+    }
+
+    @Test public void duplicateRepeatsTheStretchInPlace() throws Exception {
+        float[] a = Rig.signal(4 * SR);
+        rig.fill(0, a);
+        rig.s.state.markA = SR; rig.s.state.markB = 2 * SR;
+        Ops.duplicateRange(rig.e, new int[] {0}, SR, 2 * SR, null);
+        float[] got = rig.read(0);
+        assertEquals(5 * SR, got.length);
+        for (int i = 300; i < 2 * SR - 300; i++) assertEquals(a[i], got[i], 0);
+        // The copy sits straight after the original ...
+        for (int i = 2 * SR + 300; i < 3 * SR - 300; i++) assertEquals(a[i - SR], got[i], 0);
+        // ... and the rest of the song follows it.
+        for (int i = 3 * SR + 300; i < 5 * SR; i++) assertEquals(a[i - SR], got[i], 0);
+        assertEquals("the marks still cover the original, so it can be done again", SR, rig.s.state.markA);
+        assertEquals(2 * SR, rig.s.state.markB);
+        Ops.duplicateRange(rig.e, new int[] {0}, SR, 2 * SR, null);
+        assertEquals(6 * SR, rig.read(0).length);
+    }
+
+    @Test public void insertSilencePushesTheRestLater() throws Exception {
+        float[] a = Rig.signal(3 * SR);
+        rig.fill(0, a);
+        Ops.insertSilence(rig.e, new int[] {0}, SR, SR / 2, null);
+        float[] got = rig.read(0);
+        assertEquals(3.5 * SR, got.length, 0);
+        assertTrue(Rig.maxDiff(a, got, 0, SR - 300) == 0);
+        assertTrue("the gap is silent", Rig.rms(got, SR + 300, (int) (1.5 * SR) - 300) == 0);
+        for (int i = (int) (1.5 * SR) + 300; i < 3.5 * SR; i++) assertEquals(a[i - SR / 2], got[i], 0);
+        for (int i = SR - 400; i < 1.6 * SR; i++) {
+            assertTrue("click at " + i, Math.abs(got[i] - got[i - 1]) < 0.1);
+        }
+        assertTrue(rig.e.undo());
+        assertEquals(3 * SR, rig.read(0).length);
+    }
+
+    @Test public void editingSkipsEmptyTracksAndKeepsTheOthersInStep() throws Exception {
+        float[] a = Rig.signal(3 * SR);
+        rig.fill(0, a);
+        Ops.cutRange(rig.e, new int[] {0, 1, 2, 3}, SR, 2 * SR, null);
+        assertEquals(2 * SR, rig.read(0).length);
+        assertEquals(0, rig.read(1).length);
+        assertTrue(rig.e.undo());
+        assertEquals(3 * SR, rig.read(0).length);
+    }
+
+    @Test public void editingIsRefusedWhileTheTapeRolls() throws Exception {
+        rig.fill(0, Rig.signal(2 * SR));
+        rig.e.play();
+        rig.runSeconds(0.1);
+        try {
+            Ops.cutRange(rig.e, new int[] {0}, 0, SR, null);
+            throw new AssertionError("should have been refused");
+        } catch (Ops.Busy expected) {
+            // The tape has to be stopped first.
+        }
+        rig.e.stop();
+        rig.settle();
+        Ops.cutRange(rig.e, new int[] {0}, 0, SR, null);
+        assertEquals(SR, rig.read(0).length);
+    }
+
     @Test public void mergeBouncesTracksAndResetsTheirStrips() throws Exception {
         float[] a = Rig.sine(2 * SR, 500, 0.3), b = Rig.sine(SR, 2000, 0.2), c = Rig.sine(SR, 100, 0.1);
         rig.fill(0, a); rig.fill(1, b); rig.fill(3, c);

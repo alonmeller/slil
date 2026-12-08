@@ -103,7 +103,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
             getWindow().getAttributes().layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        applySystemBars();
         io = new AudioIo(this, engine, prefs, this);
         micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         bindService(new Intent(this, AudioService.class), conn, Context.BIND_AUTO_CREATE);
@@ -176,7 +176,49 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         applyTheme();
+        applySystemBars();
         panel.relayout();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        // Coming back from a dialog or another app brings the bars back; hide them again.
+        if (focused) applySystemBars();
+    }
+
+    private boolean landscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /**
+     * On its side the panel takes the whole screen, with the status and
+     * navigation bars out of the way until swiped for. Upright they stay.
+     */
+    private void applySystemBars() {
+        boolean full = landscape();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(!full);
+            android.view.WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                if (full) {
+                    c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    c.hide(android.view.WindowInsets.Type.systemBars());
+                } else {
+                    c.show(android.view.WindowInsets.Type.systemBars());
+                }
+            }
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+            if (full) {
+                flags |= View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            }
+            if (!panel.theme.dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
     }
 
     private void applyKeepAwake() {
@@ -204,14 +246,9 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         }
         panel.theme = dark ? Theme.dark() : Theme.light();
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(panel.theme.panel));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            View d = getWindow().getDecorView();
-            int flags = d.getSystemUiVisibility();
-            flags = dark ? (flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-            d.setSystemUiVisibility(flags);
-        }
         getWindow().setStatusBarColor(panel.theme.panel);
         getWindow().setNavigationBarColor(panel.theme.panel);
+        if (view != null) applySystemBars();
         panel.relayout();
     }
 
@@ -335,6 +372,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         add(items, acts, Strings.get("menu_new"), this::newSession);
         add(items, acts, Strings.get("menu_import"), () -> pickAudio(-1));
         add(items, acts, Strings.get("menu_export"), this::openExport);
+        add(items, acts, Strings.get("menu_edit"), () -> openEdit(-1));
         add(items, acts, Strings.get("menu_merge"), this::openMerge);
         add(items, acts, Strings.get("menu_align"), this::openAlign);
         add(items, acts, Strings.get("menu_settings"), this::openSettings);
@@ -364,11 +402,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         add(items, acts, Strings.get("track_import"), () -> pickAudio(t));
         if (has) {
             add(items, acts, Strings.get("track_clear"), () -> confirmTrack(t, "track_clear", () -> runJob(null, pg -> Ops.clearTrack(engine, t))));
-            add(items, acts, Strings.get("track_erase"), () -> {
-                if (!session.state.marksValid()) { toast("need_marks"); return; }
-                long a = session.state.markA, b = session.state.markB;
-                runJob(null, pg -> Ops.eraseRange(engine, t, a, b));
-            });
+            add(items, acts, Strings.get("track_erase"), () -> openEdit(t));
             add(items, acts, Strings.get("track_reverse"), () -> runJob(Strings.get("working"), pg -> Ops.reverseTrack(engine, t)));
             add(items, acts, Strings.get("track_merge"), () -> openMergeInto(t));
             add(items, acts, Strings.get("track_share"), () -> exportStem(t));
@@ -379,6 +413,45 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
             panel.invalidate();
         });
         Dialogs.menu(this, Strings.get("track_title", t + 1), items, i -> acts.get(i).run());
+    }
+
+    /** The editing menu for the stretch between the marks. {@code track} -1 means every track. */
+    @Override public void openEdit(int track) {
+        if (!session.state.marksValid()) { toast("need_marks"); return; }
+        final long a = session.state.markA, b = session.state.markB;
+        final int[] tracks = track >= 0 ? new int[] {track} : allTracks();
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        String span = Timeline.clock(a / (double) Const.SR, true) + " \u2013 " + Timeline.clock(b / (double) Const.SR, true);
+        add(items, acts, Strings.get("edit_cut"), () -> runJob(Strings.get("working"), pg -> Ops.cutRange(engine, tracks, a, b, pg)));
+        add(items, acts, Strings.get("edit_erase"), () -> runJob(Strings.get("working"), pg -> {
+            for (int t : tracks) Ops.eraseRange(engine, t, a, b);
+        }));
+        add(items, acts, Strings.get("edit_duplicate"), () -> runJob(Strings.get("working"), pg -> Ops.duplicateRange(engine, tracks, a, b, pg)));
+        add(items, acts, Strings.get("edit_insert"), () -> runJob(Strings.get("working"), pg -> Ops.insertSilence(engine, tracks, a, b - a, pg)));
+        add(items, acts, Strings.get("edit_trim"), () -> runJob(Strings.get("working"), pg -> Ops.trimTo(engine, tracks, a, b, pg)));
+        if (track < 0) {
+            for (int t = 0; t < Const.TRACKS; t++) {
+                if (session.tracks[t].frames() == 0) continue;
+                final int k = t;
+                String nm = session.state.tracks[t].name;
+                add(items, acts, Strings.get("edit_one_track").replace("\u2026", "") + "  "
+                        + Strings.get("track_title", t + 1) + (nm == null || nm.isEmpty() ? "" : " \u00B7 " + nm), () -> openEdit(k));
+            }
+        }
+        String title = (track < 0 ? Strings.get("edit_title") : Strings.get("edit_title_track", track + 1)) + "   " + span;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(track < 0 ? Strings.get("edit_all_note") : null)
+                .setNegativeButton(Strings.get("cancel"), null)
+                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .show();
+    }
+
+    private int[] allTracks() {
+        int[] all = new int[Const.TRACKS];
+        for (int i = 0; i < Const.TRACKS; i++) all[i] = i;
+        return all;
     }
 
     private void confirmTrack(int t, String what, Runnable run) {

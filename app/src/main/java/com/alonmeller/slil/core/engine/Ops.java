@@ -94,6 +94,180 @@ public final class Ops {
         return f;
     }
 
+    // ------------------------------------------------------------- editing
+
+    /** Length of the cross-fade at a splice, in frames (5 ms). */
+    private static final int SPLICE = 240;
+    /** In a list of pieces, a piece that runs to the end of the track. */
+    public static final long END = Long.MAX_VALUE;
+
+    /**
+     * Rewrites tracks as a list of pieces of themselves, which is every edit
+     * there is: a piece is frames {@code [from, to)} of the track, or silence
+     * of length {@code to} when {@code from} is negative. Each join is
+     * cross-faded, so a cut never clicks.
+     */
+    private static void rebuild(Engine e, int kind, int[] tracks, long[][] pieces, Progress pg) throws IOException {
+        Session s = e.session();
+        String before = s.state.toJson();
+        TapeIo io = new TapeIo(BLOCK);
+        float[] buf = new float[BLOCK], left = new float[SPLICE], right = new float[SPLICE];
+        int[] used = new int[tracks.length];
+        File[] fresh = new File[tracks.length];
+        int count = 0;
+        try {
+            for (int k = 0; k < tracks.length; k++) {
+                int t = tracks[k];
+                TapeFile src = s.tracks[t].tape;
+                long len = src.frames();
+                if (len == 0) continue;
+                File f = e.undoStack().newFile(".new");
+                // Each join: where it sits in the result, and the source frame on
+                // each side (-1 where that side is silence).
+                long[][] joins = new long[pieces.length][3];
+                int nJoins = 0;
+                long firstFrom = -1, lastTo = -1;
+                try (TapeFile dst = TapeFile.open(f)) {
+                    long at = 0;
+                    boolean started = false;
+                    long prevSrcEnd = -1;
+                    for (long[] piece : pieces) {
+                        long from = piece[0], to = piece[1];
+                        long n;
+                        if (from < 0) {
+                            n = to;
+                        } else {
+                            if (to == END || to > len) to = len;
+                            if (from >= to) continue;
+                            n = to - from;
+                            if (!started) firstFrom = from;
+                            lastTo = to;
+                        }
+                        if (n <= 0) continue;
+                        if (at + n > Const.MAX_TAPE_FRAMES) n = Const.MAX_TAPE_FRAMES - at;
+                        if (n <= 0) break;
+                        if (started) {
+                            joins[nJoins][0] = at;
+                            joins[nJoins][1] = prevSrcEnd;
+                            joins[nJoins][2] = from < 0 ? -1 : from;
+                            nJoins++;
+                        }
+                        for (long done = 0; done < n; ) {
+                            if (pg != null && pg.cancelled()) throw new Cancelled();
+                            int c = (int) Math.min(BLOCK, n - done);
+                            if (from < 0) java.util.Arrays.fill(buf, 0, c, 0f);
+                            else io.read(src, from + done, buf, 0, c);
+                            io.write(dst, at + done, buf, 0, c);
+                            done += c;
+                        }
+                        at += n;
+                        prevSrcEnd = from < 0 ? -1 : from + n;
+                        started = true;
+                        if (pg != null) pg.update(Math.min(1f, (k + at / (float) Math.max(1, len)) / tracks.length));
+                    }
+                    long outLen = at;
+                    // Cross-fade every join: the tail of the left side against the
+                    // material that ran up to the right side in the original.
+                    for (int j = 0; j < nJoins; j++) {
+                        long pos = joins[j][0], lEnd = joins[j][1], rStart = joins[j][2];
+                        int fl = (int) Math.min(SPLICE, Math.min(pos, outLen - pos));
+                        if (lEnd >= 0) fl = (int) Math.min(fl, lEnd);
+                        if (rStart >= 0) fl = (int) Math.min(fl, rStart);
+                        if (fl <= 1) continue;
+                        if (lEnd >= 0) io.read(src, lEnd - fl, left, 0, fl);
+                        else java.util.Arrays.fill(left, 0, fl, 0f);
+                        if (rStart >= 0) io.read(src, rStart - fl, right, 0, fl);
+                        else java.util.Arrays.fill(right, 0, fl, 0f);
+                        for (int i = 0; i < fl; i++) {
+                            double th = Math.PI / 2 * (i + 1) / (fl + 1);
+                            buf[i] = (float) (left[i] * Math.cos(th) + right[i] * Math.sin(th));
+                        }
+                        io.write(dst, pos - fl, buf, 0, fl);
+                    }
+                    // A new edge gets a short fade, so a trimmed start or end is clean.
+                    if (firstFrom > 0) fadeEdge(io, dst, 0, outLen, true);
+                    if (lastTo >= 0 && lastTo < len) fadeEdge(io, dst, outLen, outLen, false);
+                }
+                fresh[count] = f;
+                used[count] = t;
+                count++;
+            }
+            if (count == 0) return;
+            replace(e, kind, java.util.Arrays.copyOf(used, count), java.util.Arrays.copyOf(fresh, count), before);
+        } catch (IOException | RuntimeException ex) {
+            for (int i = 0; i < count; i++) if (fresh[i] != null) fresh[i].delete();
+            throw ex;
+        }
+    }
+
+    private static void fadeEdge(TapeIo io, TapeFile dst, long edge, long outLen, boolean in) throws IOException {
+        int fl = (int) Math.min(SPLICE, outLen);
+        if (fl <= 1) return;
+        float[] buf = new float[fl];
+        long at = in ? 0 : edge - fl;
+        io.read(dst, at, buf, 0, fl);
+        for (int i = 0; i < fl; i++) {
+            double th = Math.PI / 2 * (in ? i + 1 : fl - i) / (fl + 1);
+            buf[i] *= (float) Math.sin(th);
+        }
+        io.write(dst, at, buf, 0, fl);
+    }
+
+    /** Takes the stretch out and closes the gap, the way a splice does. */
+    public static void cutRange(Engine e, int[] tracks, long a, long b, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            if (b <= a) return;
+            rebuild(e, UndoStack.CUT, tracks, new long[][] {{0, a}, {b, END}}, pg);
+            afterEdit(e, a, false);
+        } finally {
+            e.endExclusive();
+        }
+    }
+
+    /** Throws away everything outside the stretch. */
+    public static void trimTo(Engine e, int[] tracks, long a, long b, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            if (b <= a) return;
+            rebuild(e, UndoStack.TRIM, tracks, new long[][] {{a, b}}, pg);
+            afterEdit(e, 0, false);
+        } finally {
+            e.endExclusive();
+        }
+    }
+
+    /** Puts a second copy of the stretch straight after it. */
+    public static void duplicateRange(Engine e, int[] tracks, long a, long b, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            if (b <= a) return;
+            rebuild(e, UndoStack.DUPLICATE, tracks, new long[][] {{0, b}, {a, b}, {b, END}}, pg);
+            afterEdit(e, b, true);
+        } finally {
+            e.endExclusive();
+        }
+    }
+
+    /** Pushes everything from {@code at} later, leaving silence behind. */
+    public static void insertSilence(Engine e, int[] tracks, long at, long len, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            if (len <= 0) return;
+            rebuild(e, UndoStack.INSERT, tracks, new long[][] {{0, at}, {-1, len}, {at, END}}, pg);
+            afterEdit(e, at, false);
+        } finally {
+            e.endExclusive();
+        }
+    }
+
+    /** Where the tape stands after an edit, and whether the marks still mean anything. */
+    private static void afterEdit(Engine e, long position, boolean keepMarks) {
+        SessionState st = e.session().state;
+        if (!keepMarks) { st.markA = -1; st.markB = -1; st.loop = false; st.punch = false; }
+        st.position = Math.max(0, Math.min(position, e.session().songFrames()));
+    }
+
     /** Wipes a track. */
     public static void clearTrack(Engine e, int t) throws IOException {
         exclusive(e);

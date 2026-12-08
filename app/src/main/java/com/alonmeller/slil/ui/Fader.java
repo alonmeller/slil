@@ -8,6 +8,8 @@ public class Fader extends Widget {
     public Knob.Get meter;
     public int color;
     public float def = 0.75f;
+    /** Lies on its side, for a layout with more width than height. */
+    public boolean horizontal;
     public Runnable onChange;
 
     private int pid = -1;
@@ -40,15 +42,18 @@ public class Fader extends Widget {
     }
 
     @Override public void draw(Gfx g, Ui ui) {
+        if (horizontal) drawFlat(g, ui);
+        else drawUpright(g, ui);
+    }
+
+    private void drawUpright(Gfx g, Ui ui) {
         Theme th = ui.theme;
         float u = ui.u, ch = capHalf(ui);
         boolean meterOn = meter != null;
         float sx = meterOn ? x + w * 0.36f : x + w / 2;
         float top = y + ch + 2 * u, bottom = y + h - ch - 2 * u, len = bottom - top;
-        // The groove the cap slides in.
         g.fillRound(sx - 3f * u, top - 4 * u, sx + 3f * u, bottom + 4 * u, 3f * u, th.slot);
         g.fillRound(sx - 1.2f * u, top - 2 * u, sx + 1.2f * u, bottom + 2 * u, 1.2f * u, Theme.mix(th.slot, th.ink, 0.25f));
-        // One mark for 0 dB, so the resting point is easy to find.
         float uy = bottom - len * def;
         g.fillRect(sx - 10 * u, uy - 0.6f * u, sx - 5 * u, uy + 0.6f * u, th.inkFaint);
         if (meterOn) {
@@ -63,14 +68,39 @@ public class Fader extends Widget {
         }
         float v = Math.max(0, Math.min(1, get.get()));
         float cy = bottom - len * v, cw = Math.min(14 * u, w * 0.34f);
-        boolean held = pid >= 0;
-        g.fillRound(sx - cw, cy - ch, sx + cw, cy + ch, 3.5f * u, held ? th.inkSoft : th.ink);
+        g.fillRound(sx - cw, cy - ch, sx + cw, cy + ch, 3.5f * u, pid >= 0 ? th.inkSoft : th.ink);
         g.line(sx - cw + 4 * u, cy, sx + cw - 4 * u, cy, 1.8f * u, Theme.alpha(th.face, 210));
+    }
+
+    private void drawFlat(Gfx g, Ui ui) {
+        Theme th = ui.theme;
+        float u = ui.u, ch = capHalf(ui);
+        boolean meterOn = meter != null;
+        float sy = meterOn ? y + h * 0.64f : y + h / 2;
+        float left = x + ch + 2 * u, right = x + w - ch - 2 * u, len = right - left;
+        g.fillRound(left - 4 * u, sy - 3f * u, right + 4 * u, sy + 3f * u, 3f * u, th.slot);
+        g.fillRound(left - 2 * u, sy - 1.2f * u, right + 2 * u, sy + 1.2f * u, 1.2f * u, Theme.mix(th.slot, th.ink, 0.25f));
+        float ux = left + len * def;
+        g.fillRect(ux - 0.6f * u, sy + 5 * u, ux + 0.6f * u, sy + 10 * u, th.inkFaint);
+        if (meterOn) {
+            float my = y + h * 0.20f, mh = 5 * u;
+            float mleft = left - 4 * u, mright = right + 4 * u;
+            g.fillRound(mleft, my, mright, my + mh, 2.5f * u, th.slot);
+            float mw = meterHeight(level) * (mright - mleft);
+            boolean clip = ui.time < clipUntil;
+            if (mw > 1) g.fillRound(mleft, my, mleft + mw, my + mh, 2.5f * u, clip ? th.rec : color);
+            float hw = meterHeight(hold) * (mright - mleft);
+            if (hw > 2 * u) g.fillRect(mleft + hw - 1.6f * u, my, mleft + hw, my + mh, clip ? th.rec : th.ink);
+        }
+        float v = Math.max(0, Math.min(1, get.get()));
+        float cx = left + len * v, chh = Math.min(13 * u, h * 0.30f);
+        g.fillRound(cx - ch, sy - chh, cx + ch, sy + chh, 3.5f * u, pid >= 0 ? th.inkSoft : th.ink);
+        g.line(cx, sy - chh + 4 * u, cx, sy + chh - 4 * u, 1.8f * u, Theme.alpha(th.face, 210));
     }
 
     @Override public boolean down(Ui ui, int id, float px, float py) {
         if (pid >= 0) return false;
-        pid = id; lastY = py; travel = 0; downAt = ui.time;
+        pid = id; lastY = horizontal ? px : py; travel = 0; downAt = ui.time;
         raw = get.get();
         if (ui.time - lastTap < 0.35) {
             set.set(def);
@@ -83,12 +113,13 @@ public class Fader extends Widget {
 
     @Override public void move(Ui ui, int id, float px, float py) {
         if (id != pid) return;
-        float dy = lastY - py;
-        lastY = py;
-        travel += Math.abs(dy);
+        float now = horizontal ? px : py;
+        float d = horizontal ? now - lastY : lastY - now;
+        lastY = now;
+        travel += Math.abs(d);
         if (travel < 3 * ui.u) return;
-        float len = h - 2 * capHalf(ui) - 4 * ui.u;
-        raw = Math.max(0, Math.min(1, raw + dy / len));
+        float len = (horizontal ? w : h) - 2 * capHalf(ui) - 4 * ui.u;
+        raw = Math.max(0, Math.min(1, raw + d / len));
         float v = raw;
         if (Math.abs(v - def) < 0.012f) v = def;       // settle on 0 dB
         if (v != get.get()) {

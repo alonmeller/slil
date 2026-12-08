@@ -33,6 +33,7 @@ public class PanelTest implements Panel.Host {
     @Override public void openHelp() { calls.add("help"); }
     @Override public void openInputMenu() { calls.add("input"); }
     @Override public void editTempo() { calls.add("tempo"); }
+    @Override public void openEdit(int track) { calls.add("edit" + track); }
     @Override public void toast(String key) { calls.add("toast:" + key); }
     @Override public void haptic() { }
 
@@ -165,6 +166,31 @@ public class PanelTest implements Panel.Host {
         throw new AssertionError();
     }
 
+    @Test public void onItsSideTheTracksBecomeRows() {
+        panel.layout(2340, 1080, 3f);            // 780 x 360 dp
+        assertTrue("short and wide means rows", panel.rows);
+        assertFalse("not side by side: there is no height for it", panel.wide);
+        TestGfx g = render("landscape-rows");
+        String t = g.texts.toString();
+        for (String want : new String[] {"Drums", "Bass", "Guitar", "HI", "LO", "COMP", "ECHO", "PAN", "REC", "M", "S", "LOOP", "CLICK"}) {
+            assertTrue("missing in landscape: " + want, t.contains(want));
+        }
+        // One fader per track, lying down.
+        int flat = 0;
+        for (Widget w : panel.widgets) if (w instanceof Fader && w.visible && ((Fader) w).horizontal) flat++;
+        assertEquals(4, flat);
+        // Every row is wider than it is tall.
+        for (Widget w : panel.widgets) {
+            if (w instanceof Fader) assertTrue("fader is not lying down", w.w > w.h);
+        }
+        tap(button("MASTER"));
+        g = render("landscape-master");
+        t = g.texts.toString();
+        for (String want : new String[] {"ECHO", "TAPE", "MASTER", "METRONOME", "INPUT", "SPEED", "TAP", "GAIN"}) {
+            assertTrue("missing on the landscape master page: " + want, t.contains(want));
+        }
+    }
+
     @Test public void tabletScreen() {
         panel.layout(1600, 2000, 2f);            // 800 x 1000 dp: strips and master side by side
         assertTrue(panel.wide);
@@ -183,7 +209,10 @@ public class PanelTest implements Panel.Host {
     }
 
     @Test public void nothingOverlapsOnAnyScreenSize() {
-        float[][] sizes = {{1080, 2130, 3}, {1080, 2340, 3}, {720, 1184, 2}, {1440, 2900, 3.5f}, {1600, 2000, 2}, {2560, 1500, 2}, {1812, 2000, 2.35f}};
+        float[][] sizes = {{1080, 2130, 3}, {1080, 2340, 3}, {720, 1184, 2}, {1440, 2900, 3.5f}, {1600, 2000, 2},
+                {2560, 1500, 2}, {1812, 2000, 2.35f},
+                // and the same phones lying on their side
+                {2130, 1080, 3}, {2340, 1080, 3}, {1184, 720, 2}, {2900, 1440, 3.5f}, {1080, 2130, 3}};
         for (float[] sz : sizes) {
             for (int tab = 0; tab < 2; tab++) {
                 panel.tab = tab;
@@ -193,7 +222,7 @@ public class PanelTest implements Panel.Host {
                 for (Widget w : panel.widgets) {
                     String n = w.getClass().getSimpleName();
                     // Backgrounds and dividers are meant to sit behind or between things.
-                    if (w.visible && !n.equals("ScreenBack") && !n.equals("Rule") && !n.equals("Caption")) ws.add(w);
+                    if (w.visible && !n.equals("ScreenBack") && !n.equals("Rule") && !n.equals("HRule") && !n.equals("Caption")) ws.add(w);
                 }
                 for (int i = 0; i < ws.size(); i++) {
                     Widget a = ws.get(i);

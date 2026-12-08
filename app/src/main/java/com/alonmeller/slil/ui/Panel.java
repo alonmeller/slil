@@ -27,6 +27,8 @@ public final class Panel extends Ui {
         void openHelp();
         void openInputMenu();
         void editTempo();
+        /** Open the editing menu for the stretch between the marks; -1 means every track. */
+        void openEdit(int track);
         /** Shows a short message; {@code key} is a {@link Strings} key. */
         void toast(String key);
         void haptic();
@@ -36,7 +38,10 @@ public final class Panel extends Ui {
     public final Host host;
     /** Which page the body shows on a phone: 0 = tracks, 1 = master. */
     public int tab;
+    /** Strips and the master page side by side (a tablet). */
     public boolean wide;
+    /** Tracks as rows across the screen, for a screen with more width than height. */
+    public boolean rows;
     /** Name of the input in use, shown on the master page. */
     public String inputName = "MIC";
     public boolean canUndo, canRedo;
@@ -102,8 +107,12 @@ public final class Panel extends Ui {
         if (wPx <= 0 || hPx <= 0) return;
         width = wPx; height = hPx;
         float wDp = wPx / density, hDp = hPx / density;
-        wide = wDp >= 600;
-        float refW = wide ? 720 : 360, refH = 640;
+        // A screen on its side has width to spare and little height, so the
+        // tracks lie down as rows instead of standing as strips.
+        rows = hDp < 500 && wDp >= 560;
+        wide = !rows && wDp >= 600;
+        float refW = rows ? 760 : (wide ? 720 : 360);
+        float refH = rows ? 400 : 560;
         float scale = Math.max(0.5f, Math.min(1.6f, Math.min(wDp / refW, hDp / refH)));
         u = density * scale;
         clear();
@@ -113,19 +122,20 @@ public final class Panel extends Ui {
 
     private void build(float W, float H) {
         final Theme th = theme;
-        float cw = Math.min(W, wide ? 900 : 440);          // content width
-        float ox = (W - cw) / 2;                             // left edge of the content
+        float cw = Math.min(W, rows ? 1040 : (wide ? 900 : 440));          // content width
+        float ox = (W - cw) / 2;                                            // left edge of the content
         float pad = 8;
+        float barH = rows ? 38 : 46;
 
         // ---- top bar
         Btn menu = new Btn(null, Btn.MENU);
         menu.flat = true;
         menu.onTap = host::openMenu;
-        place(menu, ox + 4, 5, 40, 36);
+        place(menu, ox + 4, (barH - 36) / 2, 40, 36);
         Btn help = new Btn("?", Btn.NONE);
         help.flat = true; help.textSize = 15;
         help.onTap = host::openHelp;
-        place(help, ox + cw - 42, 5, 38, 36);
+        place(help, ox + cw - 42, (barH - 36) / 2, 38, 36);
         float nameRight = ox + cw - 46;
         if (!wide) {
             Btn mix = new Btn("TRACKS", Btn.NONE), mas = new Btn("MASTER", Btn.NONE);
@@ -134,34 +144,51 @@ public final class Panel extends Ui {
             mix.lit = () -> tab == 0; mas.lit = () -> tab == 1;
             mix.onTap = () -> { tab = 0; applyTab(); };
             mas.onTap = () -> { tab = 1; applyTab(); };
-            place(mix, ox + cw - 160, 9, 56, 28);
-            place(mas, ox + cw - 102, 9, 56, 28);
+            place(mix, ox + cw - 160, (barH - 28) / 2, 56, 28);
+            place(mas, ox + cw - 102, (barH - 28) / 2, 56, 28);
             nameRight = ox + cw - 164;
         }
-        add(placed(new NameBar(), ox + 46, 5, nameRight - (ox + 46), 36));
+        add(placed(new NameBar(), ox + 46, (barH - 36) / 2, nameRight - (ox + 46), 36));
 
         // ---- tape window
-        float screenH = Math.max(150, Math.min(240, H * 0.27f));
-        float sy = 46;
+        float counterH = rows ? 34 : 40;
+        float screenH = rows ? Math.max(104, Math.min(150, H * 0.30f)) : Math.max(150, Math.min(240, H * 0.27f));
+        float sy = barH;
         add(placed(new ScreenBack(), ox + pad, sy, cw - 2 * pad, screenH));
-        add(placed(new Counter(), ox + pad, sy, cw - 2 * pad, 40));
-        add(placed(new Timeline(this), ox + pad + 4, sy + 40, cw - 2 * pad - 8, screenH - 40 - 6));
+        add(placed(new Counter(counterH), ox + pad, sy, cw - 2 * pad, counterH));
+        add(placed(new Timeline(this), ox + pad + 4, sy + counterH, cw - 2 * pad - 8, screenH - counterH - 6));
 
-        // ---- transport, from the bottom up
-        float trH = 58, moH = 40;
-        float trY = H - 8 - trH, moY = trY - 6 - moH;
-        buildTransport(ox + pad, trY, cw - 2 * pad, trH);
-        buildModeBar(ox + pad, moY, cw - 2 * pad, moH);
+        // ---- transport and the mode buttons, from the bottom up
+        float by;
+        if (rows) {
+            // One row across the bottom: the mode buttons on the left, transport on the right.
+            float h = Math.max(42, Math.min(52, H * 0.13f));
+            float y = H - 6 - h;
+            float split = cw * 0.52f;
+            buildModeBar(ox + pad, y, split - pad, h);
+            buildTransport(ox + split + 4, y, cw - split - pad - 4, h);
+            by = y - 6;
+        } else {
+            float trH = 58, moH = 40;
+            float trY = H - 8 - trH, moY = trY - 6 - moH;
+            buildTransport(ox + pad, trY, cw - 2 * pad, trH);
+            buildModeBar(ox + pad, moY, cw - 2 * pad, moH);
+            by = moY - 6;
+        }
 
         // ---- body
-        float by = sy + screenH + 6, bh = moY - 6 - by;
-        if (wide) {
+        float top = sy + screenH + 6, bh = by - top;
+        if (rows) {
+            buildRows(ox, top, cw, bh);
+            buildMaster(ox, top, cw, bh, true);
+            applyTab();
+        } else if (wide) {
             float stripsW = Math.min(400, cw * 0.5f);
-            buildStrips(ox, by, stripsW, bh);
-            buildMaster(ox + stripsW, by, cw - stripsW, bh);
+            buildStrips(ox, top, stripsW, bh);
+            buildMaster(ox + stripsW, top, cw - stripsW, bh, false);
         } else {
-            buildStrips(ox, by, cw, bh);
-            buildMaster(ox, by, cw, bh);
+            buildStrips(ox, top, cw, bh);
+            buildMaster(ox, top, cw, bh, false);
             applyTab();
         }
     }
@@ -211,16 +238,8 @@ public final class Panel extends Ui {
             place(f, sx + 2, my, sw * 0.44f, mainH);
 
             float kx = sx + sw * 0.46f, kw = sw * 0.54f - 3, kh = mainH / 5;
-            Knob hi = new Knob("HI", th.track[t], -1, 1, 0, () -> ts(t).hi, v -> ts(t).hi = v, Panel::fmtEq);
-            Knob lo = new Knob("LO", th.track[t], -1, 1, 0, () -> ts(t).lo, v -> ts(t).lo = v, Panel::fmtEq);
-            Knob comp = new Knob("COMP", th.track[t], 0, 1, 0, () -> ts(t).comp, v -> ts(t).comp = v, Panel::fmtPct);
-            Knob echo = new Knob("ECHO", th.track[t], 0, 1, 0, () -> ts(t).echo, v -> ts(t).echo = v, Panel::fmtPct);
-            Knob pan = new Knob("PAN", th.track[t], -1, 1, 0, () -> ts(t).pan, v -> ts(t).pan = v, Panel::fmtPan);
-            Knob[] ks = {hi, lo, comp, echo, pan};
-            for (int k = 0; k < ks.length; k++) {
-                ks[k].onChange = this::changed;
-                place(ks[k], kx, my + k * kh, kw, kh);
-            }
+            Knob[] ks = stripKnobs(t);
+            for (int k = 0; k < ks.length; k++) place(ks[k], kx, my + k * kh, kw, kh);
 
             float by = my + mainH + gap, bw = (sw - 6 - 4) / 2;
             Btn mute = new Btn("M", Btn.NONE), solo = new Btn("S", Btn.NONE);
@@ -236,63 +255,155 @@ public final class Panel extends Ui {
         group = null;
     }
 
+    /** Each track as a row across the screen: name, record, mute, solo, fader, knobs. */
+    private void buildRows(float x0, float y0, float w, float h) {
+        group = stripWidgets;
+        final Theme th = theme;
+        float rowH = h / Const.TRACKS, gap = 3;
+        float inner = rowH - gap;
+        float pad = 8, rw = w - 2 * pad;
+        // Shares of the row's width.
+        float headW = rw * 0.165f, recW = rw * 0.115f, msW = rw * 0.052f, fadW = rw * 0.215f;
+        float knobsW = rw - headW - recW - 2 * msW - fadW - 5 * 4;
+        for (int i = 0; i < Const.TRACKS; i++) {
+            final int t = i;
+            float ry = y0 + t * rowH;
+            if (t > 0) add(placed(new HRule(), x0 + pad, ry - gap / 2, rw, 0));
+            float at = x0 + pad;
+            add(placed(new StripHead(t), at, ry, headW, inner));
+            at += headW + 4;
+            add(placed(new ArmBtn(t), at, ry + 2, recW, inner - 4));
+            at += recW + 4;
+            Btn mute = new Btn("M", Btn.NONE), solo = new Btn("S", Btn.NONE);
+            mute.litColor = th.amber; solo.litColor = th.green;
+            mute.lit = () -> ts(t).mute; solo.lit = () -> ts(t).solo;
+            mute.onTap = () -> { ts(t).mute = !ts(t).mute; changed(); };
+            solo.onTap = () -> { ts(t).solo = !ts(t).solo; changed(); };
+            place(mute, at, ry + 3, msW, inner - 6);
+            at += msW + 4;
+            place(solo, at, ry + 3, msW, inner - 6);
+            at += msW + 4;
+            Fader f = new Fader(th.track[t], () -> ts(t).level, v -> ts(t).level = v, () -> engine.takeTrackMeter(t));
+            f.horizontal = true;
+            f.onChange = this::changed;
+            place(f, at, ry, fadW, inner);
+            at += fadW + 4;
+            Knob[] ks = stripKnobs(t);
+            float kw = knobsW / ks.length;
+            for (int k = 0; k < ks.length; k++) place(ks[k], at + k * kw, ry, kw, inner);
+        }
+        group = null;
+    }
+
+    /** The five knobs of a channel strip, in their usual order. */
+    private Knob[] stripKnobs(final int t) {
+        final Theme th = theme;
+        Knob hi = new Knob("HI", th.track[t], -1, 1, 0, () -> ts(t).hi, v -> ts(t).hi = v, Panel::fmtEq);
+        Knob lo = new Knob("LO", th.track[t], -1, 1, 0, () -> ts(t).lo, v -> ts(t).lo = v, Panel::fmtEq);
+        Knob comp = new Knob("COMP", th.track[t], 0, 1, 0, () -> ts(t).comp, v -> ts(t).comp = v, Panel::fmtPct);
+        Knob echo = new Knob("ECHO", th.track[t], 0, 1, 0, () -> ts(t).echo, v -> ts(t).echo = v, Panel::fmtPct);
+        Knob pan = new Knob("PAN", th.track[t], -1, 1, 0, () -> ts(t).pan, v -> ts(t).pan = v, Panel::fmtPan);
+        Knob[] ks = {hi, lo, comp, echo, pan};
+        for (Knob k : ks) k.onChange = this::changed;
+        return ks;
+    }
+
     private TrackState ts(int t) { return st().tracks[t]; }
 
     // ---------------------------------------------------------------- master
 
-    private void buildMaster(float x0, float y0, float w, float h) {
+    /**
+     * The master page: echo, tape and master, metronome, input. Stacked in a
+     * column, or in two columns when the screen is wider than it is tall.
+     */
+    private void buildMaster(float x0, float y0, float w, float h, boolean grid) {
         group = masterWidgets;
-        final Theme th = theme;
         float pad = 10, capH = 15;
-        // Each block's share of the height, then the leftover spread as gaps.
-        float[] weight = {0.245f, 0.30f, 0.285f, 0.17f};
-        float[] contentH = new float[4];
-        float ideal = 260 + 4 * capH;
-        float gap = Math.max(3, Math.min(22, (h - ideal) / 4));
+        if (grid) {
+            float cellW = w / 2, cellH = h / 2;
+            float gap = Math.max(2, Math.min(10, cellH * 0.06f));
+            float contentH = cellH - capH - 2 * gap;
+            for (int i = 0; i < 4; i++) {
+                float cx = x0 + (i % 2) * cellW + pad;
+                float cy = y0 + (i / 2) * cellH + gap;
+                float cwid = cellW - 2 * pad;
+                section(i, cx, cy, cwid, capH, contentH);
+            }
+            if (wide) add(placed(new Rule(), x0, y0 + 2, 0, h - 4));
+            add(placed(new Rule(), x0 + w / 2 - pad / 2, y0 + 4, 0, h - 8));
+            group = null;
+            return;
+        }
+        // What each block needs at the very least, then whatever is left over
+        // shared out between them and the gaps.
+        final float[] least = {40, 44, 58, 30};
+        final float[] weight = {0.25f, 0.28f, 0.28f, 0.19f};
+        float leastSum = least[0] + least[1] + least[2] + least[3];
+        float gap = Math.max(2, Math.min(20, (h - leastSum - 4 * capH) / 8));
         float body = h - 4 * capH - 4 * gap;
-        for (int i = 0; i < 4; i++) contentH[i] = Math.max(34, body * weight[i]);
+        float extra = Math.max(0, body - leastSum);
         float x = x0 + pad, cw = w - 2 * pad, y = y0 + gap / 2;
         if (wide) add(placed(new Rule(), x0, y0 + 2, 0, h - 4));
+        for (int i = 0; i < 4; i++) {
+            float contentH = least[i] + extra * weight[i];
+            section(i, x, y, cw, capH, contentH);
+            y += capH + contentH + gap;
+        }
+        group = null;
+    }
 
-        // Echo
-        add(placed(new Caption("ECHO"), x, y, cw, capH));
-        y += capH;
-        float syncW = 58, kw = (cw - syncW - 6) / 4;
+    private void section(int which, float x, float y, float cw, float capH, float contentH) {
+        switch (which) {
+            case 0: sectionEcho(x, y, cw, capH, contentH); break;
+            case 1: sectionTape(x, y, cw, capH, contentH); break;
+            case 2: sectionClick(x, y, cw, capH, contentH); break;
+            default: sectionInput(x, y, cw, capH, contentH); break;
+        }
+    }
+
+    private void sectionEcho(float x, float y0, float cw, float capH, float contentH) {
+        final Theme th = theme;
+        add(placed(new Caption("ECHO"), x, y0, cw, capH));
+        float y = y0 + capH;
+        float syncW = Math.min(58, cw * 0.17f), kw = (cw - syncW - 6) / 4;
         Knob time = new Knob("TIME", th.blue, 0, 1, 0.6f, () -> st().echoTime, v -> st().echoTime = v, this::fmtEchoTime);
         Knob rep = new Knob("REPEAT", th.blue, 0, 1, 0.35f, () -> st().echoRepeat, v -> st().echoRepeat = v, Panel::fmtPct);
         Knob spr = new Knob("SPRING", th.blue, 0, 1, 0.3f, () -> st().echoReverb, v -> st().echoReverb = v, Panel::fmtPct);
         Knob ret = new Knob("LEVEL", th.blue, 0, 1, Laws.UNITY, () -> st().echoReturn, v -> st().echoReturn = v, Panel::fmtFader);
         Knob[] ek = {time, rep, spr, ret};
-        for (int k = 0; k < ek.length; k++) { ek[k].onChange = this::changed; place(ek[k], x + k * kw, y, kw, contentH[0]); }
+        for (int k = 0; k < ek.length; k++) { ek[k].onChange = this::changed; place(ek[k], x + k * kw, y, kw, contentH); }
         Btn sync = new Btn("SYNC", Btn.NONE);
         sync.textSize = 9; sync.litColor = th.blue;
         sync.lit = () -> st().echoSync;
         sync.onTap = () -> { st().echoSync = !st().echoSync; changed(); };
-        place(sync, x + cw - syncW, y + (contentH[0] - 13 - 30) / 2, syncW, 30);
-        y += contentH[0] + gap;
+        float sh = Math.min(30, contentH - 13);
+        place(sync, x + cw - syncW, y + (contentH - 13 - sh) / 2, syncW, sh);
+    }
 
-        // Tape and master
-        add(placed(new Caption("TAPE"), x, y, cw * 0.55f, capH));
-        add(placed(new Caption("MASTER"), x + cw * 0.58f, y, cw * 0.42f, capH));
-        y += capH;
+    private void sectionTape(float x, float y0, float cw, float capH, float contentH) {
+        final Theme th = theme;
+        add(placed(new Caption("TAPE"), x, y0, cw * 0.55f, capH));
+        add(placed(new Caption("MASTER"), x + cw * 0.58f, y0, cw * 0.42f, capH));
+        float y = y0 + capH;
         Knob speed = new Knob("SPEED", th.rec, 0, 1, 0.5f, () -> st().speed, v -> st().speed = v, Panel::fmtSpeed);
         speed.bipolar = true; speed.showValue = true; speed.onChange = this::changed;
-        place(speed, x, y, cw * 0.30f, contentH[1]);
+        place(speed, x, y, cw * 0.30f, contentH);
         Knob tape = new Knob("WEAR", th.ink, 0, 1, 0, () -> st().tape, v -> st().tape = v, Panel::fmtPct);
         tape.onChange = this::changed;
-        place(tape, x + cw * 0.30f, y + contentH[1] * 0.12f, cw * 0.24f, contentH[1] * 0.88f);
+        place(tape, x + cw * 0.30f, y + contentH * 0.12f, cw * 0.24f, contentH * 0.88f);
         Knob master = new Knob("VOLUME", th.ink, 0, 1, Laws.UNITY, () -> st().master, v -> st().master = v, Panel::fmtFader);
         master.onChange = this::changed;
-        place(master, x + cw * 0.58f, y + contentH[1] * 0.12f, cw * 0.24f, contentH[1] * 0.88f);
-        add(placed(new StereoMeter(), x + cw * 0.84f, y + 2, cw * 0.16f, contentH[1] - 6));
-        y += contentH[1] + gap;
+        place(master, x + cw * 0.58f, y + contentH * 0.12f, cw * 0.24f, contentH * 0.88f);
+        add(placed(new StereoMeter(), x + cw * 0.84f, y + 2, cw * 0.16f, contentH - 6));
+    }
 
-        // Metronome
-        add(placed(new Caption("METRONOME"), x, y, cw, capH));
-        y += capH;
-        float rowH = Math.max(28, (contentH[2] - 6) / 2), volW = 62, left = cw - volW - 6;
+    private void sectionClick(float x, float y0, float cw, float capH, float contentH) {
+        final Theme th = theme;
+        add(placed(new Caption("METRONOME"), x, y0, cw, capH));
+        float y = y0 + capH;
+        float rowH = Math.max(26, (contentH - 6) / 2), volW = Math.min(62, cw * 0.18f), left = cw - volW - 6;
         float bw = (left - 3 * 5) / 4.6f;
-        Btn minus = new Btn("−", Btn.NONE), plus = new Btn("+", Btn.NONE), tap = new Btn("TAP", Btn.NONE);
+        Btn minus = new Btn("\u2212", Btn.NONE), plus = new Btn("+", Btn.NONE), tap = new Btn("TAP", Btn.NONE);
         minus.textSize = 15; plus.textSize = 15;
         minus.onTap = () -> nudgeBpm(-1); minus.onLong = () -> nudgeBpm(-10);
         plus.onTap = () -> nudgeBpm(1); plus.onLong = () -> nudgeBpm(10);
@@ -315,13 +426,15 @@ public final class Panel extends Ui {
         place(count, x + bw * 1.3f + 5, y + rowH + 6, left - bw * 1.3f - 5, rowH);
         Knob vol = new Knob("CLICK", th.blue, 0, 1, 0.7f, () -> st().clickLevel, v -> st().clickLevel = v, Panel::fmtPct);
         vol.onChange = this::changed;
-        place(vol, x + cw - volW, y, volW, contentH[2]);
-        y += contentH[2] + gap;
+        place(vol, x + cw - volW, y, volW, contentH);
+    }
 
-        // Input
-        add(placed(new Caption("INPUT"), x, y, cw, capH));
-        y += capH;
-        float gainW = 62, rest = cw - gainW - 6, ih = Math.max(28, Math.min(34, contentH[3] - 6)), iy = y + (contentH[3] - ih) / 2;
+    private void sectionInput(float x, float y0, float cw, float capH, float contentH) {
+        final Theme th = theme;
+        add(placed(new Caption("INPUT"), x, y0, cw, capH));
+        float y = y0 + capH;
+        float gainW = Math.min(62, cw * 0.18f), rest = cw - gainW - 6;
+        float ih = Math.max(26, Math.min(34, contentH - 6)), iy = y + (contentH - ih) / 2;
         Btn source = new Btn(inputName, Btn.NONE) {
             @Override public void draw(Gfx g, Ui ui) {
                 text = Ui.fit(g, inputName, w - 10 * ui.u, textSize * ui.u, Gfx.BOLD);
@@ -352,9 +465,7 @@ public final class Panel extends Ui {
         place(layer, x + rest * 0.76f + 5, iy, rest * 0.24f - 5, ih);
         Knob gain = new Knob("GAIN", th.green, 0, 1, 1f / 3f, () -> st().inputGain, v -> st().inputGain = v, Panel::fmtInput);
         gain.onChange = this::changed;
-        float gh = Math.max(contentH[3], 54);
-        place(gain, x + cw - gainW, y + (contentH[3] - gh) / 2, gainW, gh);
-        group = null;
+        place(gain, x + cw - gainW, y, gainW, contentH);
     }
 
     private static final String[] COUNT_NAMES = {"COUNT-IN OFF", "COUNT-IN 1 BAR", "COUNT-IN 2 BARS", "RUN-UP"};
@@ -550,6 +661,11 @@ public final class Panel extends Ui {
 
     // ---------------------------------------------------------- small parts
 
+    /** A thin horizontal divider between rows. */
+    private static final class HRule extends Widget {
+        @Override public void draw(Gfx g, Ui ui) { g.fillRect(x, y, x + w, y + Math.max(1, ui.u), ui.theme.line); }
+    }
+
     /** A thin vertical divider. */
     private static final class Rule extends Widget {
         @Override public void draw(Gfx g, Ui ui) { g.fillRect(x, y, x + Math.max(1, ui.u), y + h, ui.theme.line); }
@@ -592,6 +708,9 @@ public final class Panel extends Ui {
 
     /** The big counter and the status line beside it. Tap the counter to switch between time and bars. */
     private final class Counter extends Widget {
+        private final float designH;
+        Counter(float designH) { this.designH = designH; }
+
         @Override public void draw(Gfx g, Ui ui) {
             Theme th = ui.theme;
             SessionState s = st();
@@ -609,12 +728,13 @@ public final class Panel extends Ui {
                 big = Timeline.clock(pos / Const.SR, true);
             }
             int col = state == Engine.RECORDING ? th.rec : th.screenInk;
-            fixed(g, big, x + 12 * u, y + 22 * u, 25 * u, col);
+            float k = designH / 40f;
+            fixed(g, big, x + 12 * u, y + 22 * u * k, 25 * u * k, col);
 
             // Right side: tempo on top, what the machine is doing below.
             float rx = x + w - 12 * u;
             String tempo = fmtBpm(s.bpm) + " BPM  " + s.beats + "/" + s.unit;
-            g.text(tempo, rx, y + 14 * u, 9.5f * u, th.screenSoft, Gfx.RIGHT, Gfx.MEDIUM);
+            g.text(tempo, rx, y + 14 * u * k, 9.5f * u, th.screenSoft, Gfx.RIGHT, Gfx.MEDIUM);
             String status;
             int sc = th.screenSoft;
             if (busy) { status = "WORKING…"; sc = th.amber; }
@@ -627,9 +747,9 @@ public final class Panel extends Ui {
             if (semis != 0) status += String.format(Locale.US, "  %+.1f st", semis);
             if (state == Engine.RECORDING && (ui.time * 2) % 1.0 < 0.5) {
                 float tw = g.textWidth(status, 9.5f * u, Gfx.BOLD);
-                g.fillCircle(rx - tw - 7 * u, y + 28 * u, 3 * u, th.rec);
+                g.fillCircle(rx - tw - 7 * u, y + 28 * u * k, 3 * u, th.rec);
             }
-            g.text(status, rx, y + 28 * u, 9.5f * u, sc, Gfx.RIGHT, Gfx.BOLD);
+            g.text(status, rx, y + 28 * u * k, 9.5f * u, sc, Gfx.RIGHT, Gfx.BOLD);
         }
 
         /** Digits in equal-width cells, so the counter does not jitter while it runs. */

@@ -17,15 +17,25 @@ public class Timeline extends Widget {
 
     private final Panel p;
     private static final int IDLE = 0, SCRUB = 1, MARK_A = 2, MARK_B = 3, PINCH = 4, DEAD = 5;
+    /** How long a finger must rest on the tape to open the editing menu. */
+    private static final double HOLD = 0.5;
     private int mode;
     private int p1 = -1, p2 = -1;
     private float p1x, p2x, startX, travel, grabOff;
-    private double startPos, pinchZoom, lastTap = -10, zoomBeforeFit = -1;
+    private double startPos, pinchZoom, lastTap = -10, zoomBeforeFit = -1, downAt;
     private float pinchDist;
     private boolean inRuler;
     private float[] pts = new float[4096];
 
     public Timeline(Panel p) { this.p = p; }
+
+    @Override public void tick(Ui ui, float dt) {
+        // Resting a finger on the tracks opens the editing menu for A to B.
+        if (mode == SCRUB && !inRuler && p1 >= 0 && travel <= 6 * ui.u && ui.time - downAt > HOLD) {
+            mode = DEAD;
+            p.host.openEdit(-1);
+        }
+    }
 
     private float rulerH(Ui ui) { return 20 * ui.u; }
     private float headX() { return x + w * 0.34f; }
@@ -198,7 +208,7 @@ public class Timeline extends Widget {
     @Override public boolean down(Ui ui, int id, float px, float py) {
         SessionState st = p.st();
         if (p1 < 0) {
-            p1 = id; p1x = px; startX = px; travel = 0;
+            p1 = id; p1x = px; startX = px; travel = 0; downAt = ui.time;
             startPos = Math.max(0, p.engine.position());
             inRuler = py < y + rulerH(ui) + 10 * ui.u;
             mode = SCRUB;

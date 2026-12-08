@@ -61,6 +61,23 @@ public final class Strings {
         put("kind_4", "import", "ייבוא");
         put("kind_5", "reverse", "היפוך");
         put("kind_6", "erase", "מחיקת קטע");
+        put("kind_7", "cut", "חיתוך");
+        put("kind_8", "trim", "השארת הקטע");
+        put("kind_9", "duplicate", "הכפלה");
+        put("kind_10", "insert silence", "הוספת שקט");
+
+        // Editing between the marks
+        put("menu_edit", "Edit between A and B…", "עריכה בין A ל-B…");
+        put("edit_title", "Edit  A \u2192 B", "עריכה  A \u2192 B");
+        put("edit_title_track", "Edit track %d  A \u2192 B", "עריכת ערוץ %d  A \u2192 B");
+        put("edit_cut", "Cut it out and close the gap", "חיתוך הקטע וסגירת הרווח");
+        put("edit_erase", "Silence it, keep the timing", "השתקת הקטע, בלי להזיז כלום");
+        put("edit_trim", "Keep only this stretch", "השארת הקטע הזה בלבד");
+        put("edit_duplicate", "Repeat it once more", "הכפלת הקטע");
+        put("edit_insert", "Insert silence of the same length", "הוספת שקט באורך הקטע");
+        put("edit_one_track", "Only on one track…", "רק על ערוץ אחד…");
+        put("edit_all_note", "On all four tracks at once, so they stay in step.", "על ארבעת הערוצים יחד, כדי שיישארו מסונכרנים.");
+        put("edit_hint", "Set A and B, then hold the tape window \u2014 or use the menu.", "הצב A ו-B, ואז לחיצה ארוכה על חלון הטייפ \u2014 או דרך התפריט.");
 
         // Main menu
         put("menu_title", "Slil", "סליל");
@@ -94,7 +111,7 @@ public final class Strings {
         put("track_input_n", "Input %d", "כניסה %d");
         put("track_import", "Import audio here…", "ייבוא אודיו לכאן…");
         put("track_clear", "Clear track", "ניקוי הערוץ");
-        put("track_erase", "Erase between A and B", "מחיקה בין A ל-B");
+        put("track_erase", "Edit between A and B…", "עריכה בין A ל-B…");
         put("track_reverse", "Reverse (play backwards)", "היפוך (ניגון לאחור)");
         put("track_merge", "Merge into this track…", "מיזוג לערוץ הזה…");
         put("track_share", "Share this track (WAV)", "שיתוף הערוץ (WAV)");

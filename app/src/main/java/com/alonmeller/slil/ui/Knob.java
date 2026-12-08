@@ -36,8 +36,8 @@ public class Knob extends Widget {
 
     @Override public void draw(Gfx g, Ui ui) {
         Theme th = ui.theme;
-        float u = ui.u, labelH = 13 * u;
-        float d = Math.min(Math.min(w, h - labelH) - 2 * u, 64 * u), r = d / 2;
+        float u = ui.u, labelH = Math.min(13 * u, h * 0.3f);
+        float d = Math.max(12 * u, Math.min(Math.min(w, h - labelH) - 2 * u, 64 * u)), r = d / 2;
         float cx = x + w / 2, cy = y + (h - labelH) / 2;
         float v = Math.max(0, Math.min(1, (get.get() - min) / (max - min)));
         float ringR = r - 2 * u, ringW = 3 * u;
@@ -57,7 +57,8 @@ public class Knob extends Widget {
         g.line(cx + dx * faceR * 0.38f, cy + dy * faceR * 0.38f, cx + dx * (faceR - 2.2f * u), cy + dy * (faceR - 2.2f * u), 2.2f * u, th.ink);
         boolean val = (active() || showValue) && fmt != null;
         String t = val ? fmt.text(get.get()) : label;
-        g.text(t, cx, y + h - labelH / 2, 9.5f * u, active() ? th.ink : th.inkSoft, Gfx.CENTER, Gfx.MEDIUM);
+        float size = Math.min(9.5f * u, labelH * 0.82f);
+        g.text(Ui.fit(g, t, w, size, Gfx.MEDIUM), cx, y + h - labelH / 2, size, active() ? th.ink : th.inkSoft, Gfx.CENTER, Gfx.MEDIUM);
     }
 
     @Override public boolean down(Ui ui, int id, float px, float py) {

@@ -57,6 +57,11 @@ public final class Preview {
         p.theme = Theme.light();
         shot(p, out, "tablet", 1600, 2000, 2f);
         shot(p, out, "phone-small", 720, 1184, 2f);
+        st.tracks[3].arm = false;
+        shot(p, out, "landscape", 2340, 1080, 3f);
+        p.tab = 1;
+        shot(p, out, "landscape-master", 2340, 1080, 3f);
+        p.tab = 0;
         e.shutdown();
         s.close();
         deleteTree(dir);
@@ -108,6 +113,7 @@ public final class Preview {
         @Override public void openHelp() { }
         @Override public void openInputMenu() { }
         @Override public void editTempo() { }
+        @Override public void openEdit(int track) { }
         @Override public void toast(String key) { }
         @Override public void haptic() { }
     }
