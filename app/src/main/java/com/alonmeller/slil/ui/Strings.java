@@ -156,7 +156,9 @@ public final class Strings {
         put("input_usb", "USB audio", "ממשק USB");
         put("input_bt", "Bluetooth microphone", "מיקרופון בלוטות'");
         put("input_other", "Other input", "כניסה אחרת");
-        put("input_raw", "Raw microphone signal (no phone processing)", "אות מיקרופון גולמי (בלי עיבוד של הטלפון)");
+        put("input_raw", "Best quality: no phone voice processing", "איכות מיטבית: בלי עיבוד הקול של הטלפון");
+        put("input_raw_note", "The phone's automatic gain, noise gating and echo cancelling are made for speech and spoil music. Leave this on, and set the level with GAIN while watching the meter.",
+                "הגברה אוטומטית, שער רעשים וביטול הד של הטלפון מיועדים לדיבור ומקלקלים מוזיקה. כדאי להשאיר את זה דלוק ולכוון עוצמה עם GAIN תוך מעקב אחרי המד.");
 
         // Settings
         put("settings_title", "Settings", "הגדרות");

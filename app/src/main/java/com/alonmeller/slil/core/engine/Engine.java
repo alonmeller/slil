@@ -82,6 +82,15 @@ public final class Engine implements RecWriter.Events {
     private final boolean[] hRoll = new boolean[HN];
     private long hCount, hScan;
 
+    // Input frames arrive one after another, so their place on the output
+    // timeline is a straight line: frame i was played against output frame
+    // i + inMap. The reported lag only sets that line; it is not used again
+    // frame by frame, because it wobbles by a few frames every block and
+    // following it would chop the take into pieces.
+    private long inCount, inMap;
+    private boolean haveMap;
+    private int creep;
+
     private Calibrator calib;
 
     // Work buffers for the audio thread
@@ -172,8 +181,13 @@ public final class Engine implements RecWriter.Events {
 
     /** The audio loop reports whether a live input is running, and whether hearing it is safe (headphones). */
     public void setInput(boolean running, boolean monitorOk) {
-        inputRunning = running;
-        monitorAllowed = monitorOk;
+        synchronized (lock) {
+            inputRunning = running;
+            monitorAllowed = monitorOk;
+            // A new input stream starts a new timeline.
+            haveMap = false;
+            inCount = 0;
+        }
     }
 
     public boolean inputRunning() { return inputRunning; }
@@ -625,10 +639,25 @@ public final class Engine implements RecWriter.Events {
             pk *= g;
             if (pk > inMeter[t]) inMeter[t] = pk;
         }
+        // Where this block of input belongs on the output timeline. A lag that
+        // placed input ahead of what has been rendered would lose it, so the
+        // reported value is held to what the history can answer for.
+        if (lag < 0) lag = 0;
+        long want = (outPos - lag - Mixer.LATENCY) - inCount;
+        if (!haveMap) {
+            inMap = want;
+            haveMap = true;
+        } else if (!recOpen) {
+            // Between takes: a real change in the phone's latency is followed at
+            // once, a few frames of wobble are ignored, and the slow creep covers
+            // the drift between the two clocks.
+            if (Math.abs(want - inMap) > Const.SR / 200) inMap = want;
+            else if (want != inMap && ++creep >= 8) { creep = 0; inMap += want > inMap ? 1 : -1; }
+        }
+        long h0 = inCount + inMap, hEnd = h0 + n;
+        inCount += n;
         if (!recOpen) return;
 
-        // h0: the rendered frame that was audible while input frame 0 was being played.
-        long h0 = outPos - lag - Mixer.LATENCY, hEnd = h0 + n;
         long o = Math.max(h0, recStartOut), to = Math.min(hEnd, recEndOut);
         boolean punch = punchOk();
         boolean published = false;

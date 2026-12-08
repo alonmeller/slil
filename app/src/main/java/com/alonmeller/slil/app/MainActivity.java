@@ -496,6 +496,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         add(items, acts, (prefs.rawMic() ? "✓  " : "    ") + Strings.get("input_raw"), () -> {
             prefs.setRawMic(!prefs.rawMic());
             io.restart(micGranted);
+            if (prefs.rawMic()) toast("input_raw_note");
         });
         Dialogs.menu(this, Strings.get("input_title"), items, i -> acts.get(i).run());
     }

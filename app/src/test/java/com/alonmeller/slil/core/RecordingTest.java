@@ -235,6 +235,54 @@ public class RecordingTest {
         assertTrue(Rig.maxDiff(ref, got, 4 * SR + FADE, got.length - FADE) < 2e-5);
     }
 
+    @Test public void wobblyReportedTimingStillRecordsCleanly() {
+        // A real phone reports a slightly different latency every block. The take
+        // must still come out as one continuous piece, not stitched fragments.
+        rig.jitter = 24;
+        rig.s.state.tracks[1].arm = true;
+        rig.e.record();
+        rig.runSeconds(2.5);
+        rig.stopAndSettle();
+        float[] got = rig.read(1);
+        assertTrue("recorded about 2.5 s, got " + got.length, got.length > 2.4 * SR);
+        double err = Rig.bestShiftDiff(ref, got, FADE, got.length - FADE, 80);
+        assertTrue("the take is warbled: off by " + err, err < 2e-5);
+    }
+
+    @Test public void wobblyTimingDoesNotWarbleLongTakes() {
+        rig.jitter = 40;
+        rig.block = 192;
+        rig.s.state.tracks[1].arm = true;
+        rig.e.record();
+        rig.runSeconds(5.0);
+        rig.stopAndSettle();
+        float[] got = rig.read(1);
+        // No gaps and no doubled samples anywhere: the envelope follows the source.
+        for (int p = SR; p + 4800 < got.length - FADE; p += 4800) {
+            double a = Rig.rms(ref, p, p + 4800), b = Rig.rms(got, p, p + 4800);
+            assertEquals("level dips at " + p, a, b, a * 0.02 + 1e-4);
+        }
+        assertTrue(Rig.bestShiftDiff(ref, got, SR, 4 * SR, 120) < 2e-5);
+    }
+
+    @Test public void aChangeInLatencyIsPickedUpBeforeTheNextTake() {
+        // The route changes (headphones in) and the phone's delay jumps.
+        rig.s.state.tracks[1].arm = true;
+        rig.e.record();
+        rig.runSeconds(0.5);
+        rig.stopAndSettle();
+        assertTrue(Rig.maxDiff(ref, rig.read(1), FADE, (int) (0.4 * SR)) < 2e-5);
+
+        rig.inLat += 900;                       // the route changes and the delay grows
+        rig.runSeconds(0.5);                    // a moment of idling is enough to pick it up
+        rig.e.locate(2 * SR);
+        rig.e.record();
+        rig.runSeconds(1.0);
+        rig.stopAndSettle();
+        float[] got = rig.read(1);
+        assertTrue("the new take is misplaced", Rig.maxDiff(ref, got, 2 * SR + FADE, (int) (2.9 * SR)) < 2e-5);
+    }
+
     @Test public void needsAnArmedTrackAndAnInput() {
         rig.e.record();
         assertEquals(Engine.STOPPED, rig.e.state());

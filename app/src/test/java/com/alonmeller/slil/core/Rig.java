@@ -25,6 +25,9 @@ public final class Rig implements Engine.Listener {
     public int outLat = 480, inLat = 336;
     /** How wrong the reported lag is (the real one is outLat + inLat). */
     public int lagError = 0;
+    /** A real phone's reported lag wobbles a few frames every block; this is that wobble. */
+    public int jitter = 0;
+    private long jitterSeed = 0x9E3779B97F4A7C15L;
     public float loopGain = (float) Math.sqrt(2);
     /** When set, replaces the loop-back: the input sample captured at time T. */
     public java.util.function.LongToDoubleFunction source;
@@ -55,11 +58,17 @@ public final class Rig implements Engine.Listener {
             long t = frames + i - inLat;                 // when this input sample was captured
             in[i] = source != null ? (float) source.applyAsDouble(t) : out(t - outLat) * loopGain;
         }
-        e.process(inputOn ? in : null, 1, out, block, outLat + inLat + lagError, outLat);
+        e.process(inputOn ? in : null, 1, out, block, outLat + inLat + lagError + wobble(), outLat);
         if (frames + block > outL.length) outL = java.util.Arrays.copyOf(outL, outL.length * 2);
         for (int i = 0; i < block; i++) outL[(int) frames + i] = out[i * 2];
         frames += block;
         e.pumpWriter();
+    }
+
+    private int wobble() {
+        if (jitter <= 0) return 0;
+        jitterSeed ^= jitterSeed << 13; jitterSeed ^= jitterSeed >>> 7; jitterSeed ^= jitterSeed << 17;
+        return (int) ((jitterSeed >>> 32) % (2L * jitter + 1)) - jitter;
     }
 
     /** Runs the loop for at least {@code n} frames. */
@@ -122,6 +131,26 @@ public final class Rig implements Engine.Listener {
         float[] d = new float[n];
         for (int i = 0; i < n; i++) d[i] = (float) (amp * Math.sin(2 * Math.PI * freq * i / Const.SR));
         return d;
+    }
+
+    /**
+     * The smallest largest-difference between {@code want} and {@code got} over
+     * any shift of up to {@code reach} frames. A clean recording matches at one
+     * shift; one that was stitched together out of step never does.
+     */
+    public static double bestShiftDiff(float[] want, float[] got, int from, int to, int reach) {
+        double best = Double.MAX_VALUE;
+        for (int s = -reach; s <= reach; s++) {
+            double m = 0;
+            for (int i = from; i < to; i++) {
+                float a = i + s >= 0 && i + s < want.length ? want[i + s] : 0;
+                float b = i < got.length ? got[i] : 0;
+                double d = Math.abs(a - b);
+                if (d > m) { m = d; if (m >= best) break; }
+            }
+            if (m < best) best = m;
+        }
+        return best;
     }
 
     /** Largest absolute difference between two arrays over {@code [from, to)}. */
