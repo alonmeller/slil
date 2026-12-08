@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Every CI build gets a higher version code, so each APK installs as an update.
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+
+android {
+    namespace 'com.alonmeller.slil'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.alonmeller.slil'
+        minSdk 26
+        targetSdk 34
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+    }
+
+    signingConfigs {
+        // A fixed key, so every new version installs as an update (recordings are kept).
+        slil {
+            storeFile file('slil.jks')
+            storePassword 'slil123456'
+            keyAlias 'slil'
+            keyPassword 'slil123456'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.slil
+        }
+        debug {
+            signingConfig signingConfigs.slil
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        // Fail the build if the code calls an API that the oldest supported phone lacks.
+        checkOnly 'NewApi'
+        abortOnError true
+        checkReleaseBuilds false
+    }
+
+    testOptions {
+        unitTests.all {
+            jvmArgs '-Djava.awt.headless=true'
+            maxHeapSize = '1g'
+            testLogging { events 'failed'; exceptionFormat 'full' }
+        }
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
