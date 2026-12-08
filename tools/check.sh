@@ -44,3 +44,10 @@ fi
 if [ -n "${ANDROID_JAR_MIN:-}" ]; then
   python3 "$ROOT/tools/api_check.py" "$OUT/main" "$ANDROID_JAR_MIN"
 fi
+
+# Pictures of the screens. Desktop-only (java.awt), so it lives outside the app's sources.
+if [ "${SKIP_PREVIEWS:-0}" != "1" ]; then
+  mkdir -p "$OUT/preview"
+  javac -encoding UTF-8 -cp "$OUT/main" -d "$OUT/preview" $(find "$ROOT/tools/preview" -name '*.java')
+  java -Djava.awt.headless=true -cp "$OUT/main:$OUT/preview" com.alonmeller.slil.preview.Preview "${PREVIEW_OUT:-$OUT/previews}"
+fi

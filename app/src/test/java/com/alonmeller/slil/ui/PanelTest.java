@@ -14,11 +14,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-
-import javax.imageio.ImageIO;
 
 /** Draws the panel into images and pokes at it the way fingers would. */
 public class PanelTest implements Panel.Host {
@@ -73,13 +70,12 @@ public class PanelTest implements Panel.Host {
 
     @After public void tearDown() { rig.close(); }
 
-    private AwtGfx render(String name) throws Exception {
+    /** Draws the panel and returns everything it put on the screen. */
+    private TestGfx render(String name) {
         panel.frame(1 / 60f);
-        AwtGfx g = new AwtGfx((int) panel.width, (int) panel.height);
+        TestGfx g = new TestGfx();
         panel.draw(g);
-        File dir = new File(System.getProperty("slil.out", "build/previews"));
-        dir.mkdirs();
-        ImageIO.write(g.image, "png", new File(dir, name + ".png"));
+        assertTrue(name + ": nothing was drawn", g.shapes > 50);
         return g;
     }
 
@@ -121,11 +117,11 @@ public class PanelTest implements Panel.Host {
         panel.frame(0.4f);
     }
 
-    @Test public void phoneScreens() throws Exception {
+    @Test public void phoneScreens() {
         panel.layout(1080, 2130, 3f);
         rig.s.state.markA = 4 * SR; rig.s.state.markB = 9 * SR; rig.s.state.loop = true;
         rig.e.locate(5 * SR + 12000);
-        AwtGfx g = render("phone-tracks");
+        TestGfx g = render("phone-tracks");
         String t = g.texts.toString();
         assertTrue("counter shows the position: " + g.raw, g.raw.toString().contains("0:05.3"));
         for (String want : new String[] {"Night Drive demo", "Drums", "Bass", "Guitar", "TRACK", "HI", "LO", "COMP", "ECHO", "PAN", "REC", "LOOP", "PUNCH", "CLICK", "STOP"}) {
@@ -155,7 +151,7 @@ public class PanelTest implements Panel.Host {
         tap(icon(Btn.REC));
         assertEquals(Engine.RECORDING, rig.e.state());
         rig.runSeconds(2.5);
-        AwtGfx g = render("phone-dark-recording");
+        TestGfx g = render("phone-dark-recording");
         assertTrue(g.texts.toString().contains("REC"));
         assertTrue(g.texts.toString().contains("+3.0 st"));
         tap(icon(Btn.STOP));
@@ -169,15 +165,15 @@ public class PanelTest implements Panel.Host {
         throw new AssertionError();
     }
 
-    @Test public void tabletScreen() throws Exception {
+    @Test public void tabletScreen() {
         panel.layout(1600, 2000, 2f);            // 800 x 1000 dp: strips and master side by side
         assertTrue(panel.wide);
-        AwtGfx g = render("tablet");
+        TestGfx g = render("tablet");
         String t = g.texts.toString();
         assertTrue(t.contains("COMP") && t.contains("METRONOME"));
     }
 
-    @Test public void smallPhoneStillFits() throws Exception {
+    @Test public void smallPhoneStillFits() {
         panel.layout(720, 1184, 2f);             // 360 x 592 dp
         render("phone-small");
         for (Widget w : panel.widgets) {

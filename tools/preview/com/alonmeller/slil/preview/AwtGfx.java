@@ -1,4 +1,6 @@
-package com.alonmeller.slil.ui;
+package com.alonmeller.slil.preview;
+
+import com.alonmeller.slil.ui.Gfx;
 
 import java.awt.BasicStroke;
 import java.awt.Color;

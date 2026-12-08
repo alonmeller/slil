@@ -134,9 +134,9 @@ public final class Panel extends Ui {
             mix.lit = () -> tab == 0; mas.lit = () -> tab == 1;
             mix.onTap = () -> { tab = 0; applyTab(); };
             mas.onTap = () -> { tab = 1; applyTab(); };
-            place(mix, ox + cw - 168, 9, 60, 28);
-            place(mas, ox + cw - 106, 9, 60, 28);
-            nameRight = ox + cw - 174;
+            place(mix, ox + cw - 160, 9, 56, 28);
+            place(mas, ox + cw - 102, 9, 56, 28);
+            nameRight = ox + cw - 164;
         }
         add(placed(new NameBar(), ox + 46, 5, nameRight - (ox + 46), 36));
 
