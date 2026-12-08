@@ -1,0 +1,764 @@
+package com.alonmeller.slil.ui;
+
+import com.alonmeller.slil.core.Const;
+import com.alonmeller.slil.core.engine.Engine;
+import com.alonmeller.slil.core.model.Laws;
+import com.alonmeller.slil.core.model.Session;
+import com.alonmeller.slil.core.model.SessionState;
+import com.alonmeller.slil.core.model.TrackState;
+
+import java.util.Locale;
+
+/**
+ * The whole front panel: top bar, tape window, the four channel strips, the
+ * master page, and the transport. It talks to the engine directly and asks
+ * the {@link Host} for everything that needs the phone (menus, permissions).
+ */
+public final class Panel extends Ui {
+    /** What the panel needs from the app around it. */
+    public interface Host {
+        /** The user tapped a track's record-arm button. */
+        void toggleArm(int track);
+        void undo();
+        void redo();
+        void openMenu();
+        void openTrackMenu(int track);
+        void openSessions();
+        void openHelp();
+        void openInputMenu();
+        void editTempo();
+        /** Shows a short message; {@code key} is a {@link Strings} key. */
+        void toast(String key);
+        void haptic();
+    }
+
+    public final Engine engine;
+    public final Host host;
+    /** Which page the body shows on a phone: 0 = tracks, 1 = master. */
+    public int tab;
+    public boolean wide;
+    /** Name of the input in use, shown on the master page. */
+    public String inputName = "MIC";
+    public boolean canUndo, canRedo;
+    /** True while a long operation (merge, export, undo) has the tape. */
+    public boolean busy;
+
+    private final double[] taps = new double[5];
+    private int tapCount;
+    private int windDir;
+    private double windSince;
+    private float lastW, lastH, lastDensity;
+
+    public Panel(Engine engine, Host host) {
+        this.engine = engine;
+        this.host = host;
+    }
+
+    public Session session() { return engine.session(); }
+    public SessionState st() { return engine.session().state; }
+
+    /** Call after any change to the session's settings: it will be saved, and the panel redrawn. */
+    public void changed() {
+        Session s = engine.session();
+        if (s != null) s.markDirty();
+        invalidate();
+    }
+
+    /** True when the panel should be redrawn every frame. */
+    public boolean animating() {
+        return engine.isRolling() || anyPointerDown() || busy || meterBusy || engine.isCalibrating();
+    }
+
+    private boolean meterBusy;
+
+    @Override public void frame(float dt) {
+        super.frame(dt);
+        canUndo = engine.undoStack().canUndo();
+        canRedo = engine.undoStack().canRedo();
+        if (windDir != 0) {
+            // Winding starts gently and speeds up the longer the button is held.
+            double held = time - windSince;
+            if (held > 0.3) {
+                double rate = Math.min(60, 6 + (held - 0.3) * 18);
+                long to = (long) (engine.position() + windDir * rate * dt * Const.SR);
+                engine.locate(Math.max(0, to));
+            }
+        }
+        meterBusy = false;
+        for (TrackState t : st().tracks) meterBusy |= t.arm;
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    public void layout(float wPx, float hPx, float density) {
+        if (wPx == lastW && hPx == lastH && density == lastDensity && !widgets.isEmpty()) return;
+        lastW = wPx; lastH = hPx; lastDensity = density;
+        relayout();
+    }
+
+    /** Rebuilds all widgets for the current size. */
+    public void relayout() {
+        float wPx = lastW, hPx = lastH, density = lastDensity;
+        if (wPx <= 0 || hPx <= 0) return;
+        width = wPx; height = hPx;
+        float wDp = wPx / density, hDp = hPx / density;
+        wide = wDp >= 600;
+        float refW = wide ? 720 : 360, refH = 640;
+        float scale = Math.max(0.5f, Math.min(1.6f, Math.min(wDp / refW, hDp / refH)));
+        u = density * scale;
+        clear();
+        build(wPx / u, hPx / u);
+        invalidate();
+    }
+
+    private void build(float W, float H) {
+        final Theme th = theme;
+        float cw = Math.min(W, wide ? 900 : 440);          // content width
+        float ox = (W - cw) / 2;                             // left edge of the content
+        float pad = 8;
+
+        // ---- top bar
+        Btn menu = new Btn(null, Btn.MENU);
+        menu.flat = true;
+        menu.onTap = host::openMenu;
+        place(menu, ox + 4, 5, 40, 36);
+        Btn help = new Btn("?", Btn.NONE);
+        help.flat = true; help.textSize = 15;
+        help.onTap = host::openHelp;
+        place(help, ox + cw - 42, 5, 38, 36);
+        float nameRight = ox + cw - 46;
+        if (!wide) {
+            Btn mix = new Btn("TRACKS", Btn.NONE), mas = new Btn("MASTER", Btn.NONE);
+            mix.textSize = 9; mas.textSize = 9;
+            mix.litColor = th.ink; mas.litColor = th.ink;
+            mix.lit = () -> tab == 0; mas.lit = () -> tab == 1;
+            mix.onTap = () -> { tab = 0; applyTab(); };
+            mas.onTap = () -> { tab = 1; applyTab(); };
+            place(mix, ox + cw - 168, 9, 60, 28);
+            place(mas, ox + cw - 106, 9, 60, 28);
+            nameRight = ox + cw - 174;
+        }
+        add(placed(new NameBar(), ox + 46, 5, nameRight - (ox + 46), 36));
+
+        // ---- tape window
+        float screenH = Math.max(150, Math.min(240, H * 0.27f));
+        float sy = 46;
+        add(placed(new ScreenBack(), ox + pad, sy, cw - 2 * pad, screenH));
+        add(placed(new Counter(), ox + pad, sy, cw - 2 * pad, 40));
+        add(placed(new Timeline(this), ox + pad + 4, sy + 40, cw - 2 * pad - 8, screenH - 40 - 6));
+
+        // ---- transport, from the bottom up
+        float trH = 58, moH = 40;
+        float trY = H - 8 - trH, moY = trY - 6 - moH;
+        buildTransport(ox + pad, trY, cw - 2 * pad, trH);
+        buildModeBar(ox + pad, moY, cw - 2 * pad, moH);
+
+        // ---- body
+        float by = sy + screenH + 6, bh = moY - 6 - by;
+        if (wide) {
+            float stripsW = Math.min(400, cw * 0.5f);
+            buildStrips(ox, by, stripsW, bh);
+            buildMaster(ox + stripsW, by, cw - stripsW, bh);
+        } else {
+            buildStrips(ox, by, cw, bh);
+            buildMaster(ox, by, cw, bh);
+            applyTab();
+        }
+    }
+
+    private final java.util.ArrayList<Widget> stripWidgets = new java.util.ArrayList<>(), masterWidgets = new java.util.ArrayList<>();
+    private java.util.ArrayList<Widget> group;
+
+    private <T extends Widget> T placed(T w, float x, float y, float ww, float hh) {
+        w.bounds(x * u, y * u, ww * u, hh * u);
+        if (group != null) group.add(w);
+        return w;
+    }
+
+    private void place(Widget w, float x, float y, float ww, float hh) { add(placed(w, x, y, ww, hh)); }
+
+    private void applyTab() {
+        if (wide) return;
+        for (Widget w : stripWidgets) w.visible = tab == 0;
+        for (Widget w : masterWidgets) w.visible = tab == 1;
+        invalidate();
+    }
+
+    @Override public void clear() {
+        super.clear();
+        stripWidgets.clear();
+        masterWidgets.clear();
+        group = null;
+    }
+
+    // ---------------------------------------------------------------- strips
+
+    private void buildStrips(float x0, float y0, float w, float h) {
+        group = stripWidgets;
+        final Theme th = theme;
+        float sw = w / Const.TRACKS;
+        float headH = 26, msH = 28, armH = 36, gap = 4;
+        float mainH = h - headH - msH - armH - 3 * gap;
+        for (int i = 0; i < Const.TRACKS; i++) {
+            final int t = i;
+            float sx = x0 + t * sw;
+            if (t > 0) add(placed(new Rule(), sx, y0 + 2, 0, h - 4));
+            add(placed(new StripHead(t), sx + 3, y0, sw - 6, headH));
+
+            float my = y0 + headH + gap;
+            Fader f = new Fader(th.track[t], () -> ts(t).level, v -> ts(t).level = v, () -> engine.takeTrackMeter(t));
+            f.onChange = this::changed;
+            place(f, sx + 2, my, sw * 0.44f, mainH);
+
+            float kx = sx + sw * 0.46f, kw = sw * 0.54f - 3, kh = mainH / 5;
+            Knob hi = new Knob("HI", th.track[t], -1, 1, 0, () -> ts(t).hi, v -> ts(t).hi = v, Panel::fmtEq);
+            Knob lo = new Knob("LO", th.track[t], -1, 1, 0, () -> ts(t).lo, v -> ts(t).lo = v, Panel::fmtEq);
+            Knob comp = new Knob("COMP", th.track[t], 0, 1, 0, () -> ts(t).comp, v -> ts(t).comp = v, Panel::fmtPct);
+            Knob echo = new Knob("ECHO", th.track[t], 0, 1, 0, () -> ts(t).echo, v -> ts(t).echo = v, Panel::fmtPct);
+            Knob pan = new Knob("PAN", th.track[t], -1, 1, 0, () -> ts(t).pan, v -> ts(t).pan = v, Panel::fmtPan);
+            Knob[] ks = {hi, lo, comp, echo, pan};
+            for (int k = 0; k < ks.length; k++) {
+                ks[k].onChange = this::changed;
+                place(ks[k], kx, my + k * kh, kw, kh);
+            }
+
+            float by = my + mainH + gap, bw = (sw - 6 - 4) / 2;
+            Btn mute = new Btn("M", Btn.NONE), solo = new Btn("S", Btn.NONE);
+            mute.litColor = th.amber; solo.litColor = th.green;
+            mute.lit = () -> ts(t).mute; solo.lit = () -> ts(t).solo;
+            mute.onTap = () -> { ts(t).mute = !ts(t).mute; changed(); };
+            solo.onTap = () -> { ts(t).solo = !ts(t).solo; changed(); };
+            place(mute, sx + 3, by, bw, msH);
+            place(solo, sx + 3 + bw + 4, by, bw, msH);
+
+            add(placed(new ArmBtn(t), sx + 3, by + msH + gap, sw - 6, armH));
+        }
+        group = null;
+    }
+
+    private TrackState ts(int t) { return st().tracks[t]; }
+
+    // ---------------------------------------------------------------- master
+
+    private void buildMaster(float x0, float y0, float w, float h) {
+        group = masterWidgets;
+        final Theme th = theme;
+        float pad = 10, capH = 15;
+        // Each block's share of the height, then the leftover spread as gaps.
+        float[] weight = {0.245f, 0.30f, 0.285f, 0.17f};
+        float[] contentH = new float[4];
+        float ideal = 260 + 4 * capH;
+        float gap = Math.max(3, Math.min(22, (h - ideal) / 4));
+        float body = h - 4 * capH - 4 * gap;
+        for (int i = 0; i < 4; i++) contentH[i] = Math.max(34, body * weight[i]);
+        float x = x0 + pad, cw = w - 2 * pad, y = y0 + gap / 2;
+        if (wide) add(placed(new Rule(), x0, y0 + 2, 0, h - 4));
+
+        // Echo
+        add(placed(new Caption("ECHO"), x, y, cw, capH));
+        y += capH;
+        float syncW = 58, kw = (cw - syncW - 6) / 4;
+        Knob time = new Knob("TIME", th.blue, 0, 1, 0.6f, () -> st().echoTime, v -> st().echoTime = v, this::fmtEchoTime);
+        Knob rep = new Knob("REPEAT", th.blue, 0, 1, 0.35f, () -> st().echoRepeat, v -> st().echoRepeat = v, Panel::fmtPct);
+        Knob spr = new Knob("SPRING", th.blue, 0, 1, 0.3f, () -> st().echoReverb, v -> st().echoReverb = v, Panel::fmtPct);
+        Knob ret = new Knob("LEVEL", th.blue, 0, 1, Laws.UNITY, () -> st().echoReturn, v -> st().echoReturn = v, Panel::fmtFader);
+        Knob[] ek = {time, rep, spr, ret};
+        for (int k = 0; k < ek.length; k++) { ek[k].onChange = this::changed; place(ek[k], x + k * kw, y, kw, contentH[0]); }
+        Btn sync = new Btn("SYNC", Btn.NONE);
+        sync.textSize = 9; sync.litColor = th.blue;
+        sync.lit = () -> st().echoSync;
+        sync.onTap = () -> { st().echoSync = !st().echoSync; changed(); };
+        place(sync, x + cw - syncW, y + (contentH[0] - 13 - 30) / 2, syncW, 30);
+        y += contentH[0] + gap;
+
+        // Tape and master
+        add(placed(new Caption("TAPE"), x, y, cw * 0.55f, capH));
+        add(placed(new Caption("MASTER"), x + cw * 0.58f, y, cw * 0.42f, capH));
+        y += capH;
+        Knob speed = new Knob("SPEED", th.rec, 0, 1, 0.5f, () -> st().speed, v -> st().speed = v, Panel::fmtSpeed);
+        speed.bipolar = true; speed.showValue = true; speed.onChange = this::changed;
+        place(speed, x, y, cw * 0.30f, contentH[1]);
+        Knob tape = new Knob("WEAR", th.ink, 0, 1, 0, () -> st().tape, v -> st().tape = v, Panel::fmtPct);
+        tape.onChange = this::changed;
+        place(tape, x + cw * 0.30f, y + contentH[1] * 0.12f, cw * 0.24f, contentH[1] * 0.88f);
+        Knob master = new Knob("VOLUME", th.ink, 0, 1, Laws.UNITY, () -> st().master, v -> st().master = v, Panel::fmtFader);
+        master.onChange = this::changed;
+        place(master, x + cw * 0.58f, y + contentH[1] * 0.12f, cw * 0.24f, contentH[1] * 0.88f);
+        add(placed(new StereoMeter(), x + cw * 0.84f, y + 2, cw * 0.16f, contentH[1] - 6));
+        y += contentH[1] + gap;
+
+        // Metronome
+        add(placed(new Caption("METRONOME"), x, y, cw, capH));
+        y += capH;
+        float rowH = Math.max(28, (contentH[2] - 6) / 2), volW = 62, left = cw - volW - 6;
+        float bw = (left - 3 * 5) / 4.6f;
+        Btn minus = new Btn("−", Btn.NONE), plus = new Btn("+", Btn.NONE), tap = new Btn("TAP", Btn.NONE);
+        minus.textSize = 15; plus.textSize = 15;
+        minus.onTap = () -> nudgeBpm(-1); minus.onLong = () -> nudgeBpm(-10);
+        plus.onTap = () -> nudgeBpm(1); plus.onLong = () -> nudgeBpm(10);
+        tap.onPress = this::tapTempo;
+        place(minus, x, y, bw * 0.8f, rowH);
+        add(placed(new BpmBox(), x + bw * 0.8f + 5, y, bw * 1.6f, rowH));
+        place(plus, x + bw * 2.4f + 10, y, bw * 0.8f, rowH);
+        place(tap, x + bw * 3.2f + 15, y, bw * 1.4f, rowH);
+        Btn sig = new Btn(st().beats + "/" + st().unit, Btn.NONE) {
+            @Override public void draw(Gfx g, Ui ui) { text = st().beats + "/" + st().unit; super.draw(g, ui); }
+        };
+        sig.textSize = 11;
+        sig.onTap = this::nextSignature;
+        place(sig, x, y + rowH + 6, bw * 1.3f, rowH);
+        Btn count = new Btn(COUNT_NAMES[Math.max(0, Math.min(3, st().countIn))], Btn.NONE) {
+            @Override public void draw(Gfx g, Ui ui) { text = COUNT_NAMES[Math.max(0, Math.min(3, st().countIn))]; super.draw(g, ui); }
+        };
+        count.textSize = 9;
+        count.onTap = () -> { st().countIn = (st().countIn + 1) % 4; changed(); };
+        place(count, x + bw * 1.3f + 5, y + rowH + 6, left - bw * 1.3f - 5, rowH);
+        Knob vol = new Knob("CLICK", th.blue, 0, 1, 0.7f, () -> st().clickLevel, v -> st().clickLevel = v, Panel::fmtPct);
+        vol.onChange = this::changed;
+        place(vol, x + cw - volW, y, volW, contentH[2]);
+        y += contentH[2] + gap;
+
+        // Input
+        add(placed(new Caption("INPUT"), x, y, cw, capH));
+        y += capH;
+        float gainW = 62, rest = cw - gainW - 6, ih = Math.max(28, Math.min(34, contentH[3] - 6)), iy = y + (contentH[3] - ih) / 2;
+        Btn source = new Btn(inputName, Btn.NONE) {
+            @Override public void draw(Gfx g, Ui ui) {
+                text = Ui.fit(g, inputName, w - 10 * ui.u, textSize * ui.u, Gfx.BOLD);
+                super.draw(g, ui);
+            }
+        };
+        source.textSize = 9;
+        source.onTap = host::openInputMenu;
+        place(source, x, iy, rest * 0.46f, ih);
+        Btn mon = new Btn("MONITOR", Btn.NONE);
+        mon.textSize = 9; mon.litColor = th.green;
+        mon.lit = () -> st().monitor;
+        mon.onTap = () -> {
+            st().monitor = !st().monitor;
+            if (st().monitor && !engine.monitorAllowed()) host.toast("monitor_needs_phones");
+            changed();
+        };
+        place(mon, x + rest * 0.46f + 5, iy, rest * 0.30f - 5, ih);
+        Btn layer = new Btn("LAYER", Btn.NONE);
+        layer.textSize = 9; layer.litColor = th.amber;
+        layer.lit = () -> st().layer;
+        layer.enabled = () -> !engine.isRecording();
+        layer.onTap = () -> {
+            st().layer = !st().layer;
+            host.toast(st().layer ? "layer_on" : "layer_off");
+            changed();
+        };
+        place(layer, x + rest * 0.76f + 5, iy, rest * 0.24f - 5, ih);
+        Knob gain = new Knob("GAIN", th.green, 0, 1, 1f / 3f, () -> st().inputGain, v -> st().inputGain = v, Panel::fmtInput);
+        gain.onChange = this::changed;
+        float gh = Math.max(contentH[3], 54);
+        place(gain, x + cw - gainW, y + (contentH[3] - gh) / 2, gainW, gh);
+        group = null;
+    }
+
+    private static final String[] COUNT_NAMES = {"COUNT-IN OFF", "COUNT-IN 1 BAR", "COUNT-IN 2 BARS", "RUN-UP"};
+    private static final int[][] SIGNATURES = {{4, 4}, {3, 4}, {2, 4}, {6, 8}, {5, 4}, {7, 8}, {12, 8}};
+
+    private void nextSignature() {
+        SessionState s = st();
+        int at = 0;
+        for (int i = 0; i < SIGNATURES.length; i++) if (SIGNATURES[i][0] == s.beats && SIGNATURES[i][1] == s.unit) at = i;
+        int[] n = SIGNATURES[(at + 1) % SIGNATURES.length];
+        s.beats = n[0]; s.unit = n[1];
+        changed();
+    }
+
+    private void nudgeBpm(int d) {
+        st().bpm = Math.max(30, Math.min(300, Math.rint(st().bpm) + d));
+        changed();
+    }
+
+    /** Sets the tempo from the rhythm of taps on the TAP button. */
+    private void tapTempo() {
+        if (tapCount > 0 && time - taps[(tapCount - 1) % taps.length] > 2.0) tapCount = 0;
+        taps[tapCount % taps.length] = time;
+        tapCount++;
+        int n = Math.min(tapCount, taps.length);
+        if (n >= 2) {
+            double first = taps[(tapCount - n) % taps.length], last = taps[(tapCount - 1) % taps.length];
+            double bpm = 60.0 * (n - 1) / (last - first);
+            if (bpm >= 30 && bpm <= 300) { st().bpm = Math.rint(bpm * 2) / 2; changed(); }
+        }
+    }
+
+    // ------------------------------------------------------------- transport
+
+    private void buildModeBar(float x, float y, float w, float h) {
+        final Theme th = theme;
+        Btn undo = new Btn(null, Btn.UNDO), redo = new Btn(null, Btn.REDO);
+        undo.enabled = () -> canUndo && !engine.isRolling();
+        redo.enabled = () -> canRedo && !engine.isRolling();
+        undo.onTap = host::undo;
+        redo.onTap = host::redo;
+        Btn a = new Btn("A", Btn.NONE), b = new Btn("B", Btn.NONE);
+        a.textSize = 12; b.textSize = 12;
+        a.onTap = () -> setMark(true);
+        b.onTap = () -> setMark(false);
+        Runnable clearMarks = () -> {
+            SessionState s = st();
+            s.markA = -1; s.markB = -1; s.loop = false; s.punch = false;
+            host.toast("marks_cleared");
+            changed();
+        };
+        a.onLong = clearMarks; b.onLong = clearMarks;
+        Btn loop = new Btn("LOOP", Btn.NONE), punch = new Btn("PUNCH", Btn.NONE), click = new Btn("CLICK", Btn.NONE);
+        loop.litColor = th.amber; punch.litColor = th.rec; click.litColor = th.ink;
+        loop.lit = () -> st().loop && st().marksValid();
+        punch.lit = () -> st().punch && st().marksValid();
+        click.lit = () -> st().click;
+        loop.onTap = () -> toggleLoop();
+        punch.onTap = () -> {
+            SessionState s = st();
+            if (!ensureMarks()) return;
+            s.punch = !s.punch;
+            changed();
+        };
+        punch.enabled = () -> !engine.isRecording();
+        click.onTap = () -> { st().click = !st().click; changed(); };
+        click.onLong = () -> { if (!wide) { tab = 1; applyTab(); } };
+        Widget[] ws = {undo, redo, a, b, loop, punch, click};
+        float[] wt = {38, 38, 36, 36, 56, 62, 58};
+        row(ws, wt, x, y, w, h, 4);
+    }
+
+    private void buildTransport(float x, float y, float w, float h) {
+        final Theme th = theme;
+        Btn rtz = new Btn(null, Btn.RTZ), rew = new Btn(null, Btn.REW), ff = new Btn(null, Btn.FF);
+        Btn stop = new Btn(null, Btn.STOP), play = new Btn(null, Btn.PLAY), rec = new Btn(null, Btn.REC);
+        rtz.onTap = engine::rewindToStart;
+        rtz.onLong = this::toggleLoop;              // hold to loop, as on the original
+        rew.onPress = () -> wind(-1);
+        ff.onPress = () -> wind(1);
+        rew.onRelease = () -> windDir = 0;
+        ff.onRelease = () -> windDir = 0;
+        stop.onTap = engine::stop;
+        play.onTap = engine::play;
+        play.litColor = th.green;
+        play.lit = () -> engine.state() == Engine.PLAYING;
+        rec.tint = th.rec;
+        rec.litColor = th.rec;
+        // Solid while recording, blinking during the count-in.
+        rec.lit = () -> engine.state() == Engine.RECORDING || (engine.state() == Engine.PREROLL && (time * 3) % 1.0 < 0.6);
+        rec.onTap = engine::record;
+        Widget[] ws = {rtz, rew, ff, stop, play, rec};
+        float[] wt = {1, 1, 1, 1, 1.15f, 1.15f};
+        row(ws, wt, x, y, w, h, 6);
+    }
+
+    /** Lays widgets out in a row, sharing the width by weight. */
+    private void row(Widget[] ws, float[] weights, float x, float y, float w, float h, float gap) {
+        float total = 0;
+        for (float v : weights) total += v;
+        float avail = w - gap * (ws.length - 1), at = x;
+        for (int i = 0; i < ws.length; i++) {
+            float ww = avail * weights[i] / total;
+            place(ws[i], at, y, ww, h);
+            at += ww + gap;
+        }
+    }
+
+    private void wind(int dir) {
+        // One press steps by a bar (or two seconds); holding winds.
+        SessionState s = st();
+        double step = (s.click || s.barsCounter) ? s.barFrames() : 2.0 * Const.SR;
+        double pos = Math.max(0, engine.position());
+        double to = dir > 0 ? (Math.floor(pos / step + 1e-6) + 1) * step : (Math.ceil(pos / step - 1e-6) - 1) * step;
+        engine.locate((long) Math.max(0, to));
+        windDir = dir;
+        windSince = time;
+    }
+
+    private void setMark(boolean first) {
+        SessionState s = st();
+        long pos = (long) Math.max(0, engine.position());
+        if (first) {
+            s.markA = pos;
+            if (s.markB >= 0 && s.markB < pos + Const.SR / 5) s.markB = -1;
+        } else {
+            if (s.markA < 0) s.markA = 0;
+            if (pos < s.markA + Const.SR / 5) { host.toast("b_after_a"); return; }
+            s.markB = pos;
+        }
+        host.haptic();
+        changed();
+    }
+
+    /** Makes sure there are two marks; if not, sets them around the current spot. */
+    private boolean ensureMarks() {
+        SessionState s = st();
+        if (s.marksValid()) return true;
+        long pos = (long) Math.max(0, engine.position());
+        long len = (long) ((s.click || s.barsCounter) ? 4 * s.barFrames() : 8.0 * Const.SR);
+        if (s.markA < 0 || s.markA > pos) s.markA = pos;
+        s.markB = Math.max(s.markA + len, pos);
+        if (s.markB - s.markA < Const.SR / 5) s.markB = s.markA + len;
+        host.toast("marks_set");
+        return true;
+    }
+
+    private void toggleLoop() {
+        SessionState s = st();
+        if (!s.loop && !ensureMarks()) return;
+        s.loop = !s.loop;
+        host.haptic();
+        changed();
+    }
+
+    // -------------------------------------------------------------- formats
+
+    public static String fmtPct(float v) { return Math.round(v * 100) + "%"; }
+
+    public static String fmtEq(float v) {
+        double db = Laws.eqDb(v);
+        return Math.abs(db) < 0.05 ? "0 dB" : String.format(Locale.US, "%+.0f dB", db);
+    }
+
+    public static String fmtPan(float v) {
+        int p = Math.round(Math.abs(v) * 100);
+        return p == 0 ? "C" : (v < 0 ? "L" : "R") + p;
+    }
+
+    public static String fmtFader(float v) {
+        float g = Laws.faderGain(v);
+        if (g <= 0) return "-∞";
+        double db = Laws.gainToDb(g);
+        return Math.abs(db) < 0.05 ? "0 dB" : String.format(Locale.US, "%+.1f", db);
+    }
+
+    public static String fmtSpeed(float v) {
+        double st = Laws.speedSemitones(v);
+        if (st == 0) return "SPEED";
+        return String.format(Locale.US, "%+.1f st", st);
+    }
+
+    public static String fmtInput(float v) {
+        double db = Laws.inputDb(v);
+        return Math.abs(db) < 0.05 ? "0 dB" : String.format(Locale.US, "%+.0f dB", db);
+    }
+
+    private String fmtEchoTime(float v) {
+        SessionState s = st();
+        if (s.echoSync) return Laws.ECHO_DIV_NAME[Laws.echoDivIndex(v)];
+        return Math.round(s.echoSeconds() * 1000) + " ms";
+    }
+
+    // ---------------------------------------------------------- small parts
+
+    /** A thin vertical divider. */
+    private static final class Rule extends Widget {
+        @Override public void draw(Gfx g, Ui ui) { g.fillRect(x, y, x + Math.max(1, ui.u), y + h, ui.theme.line); }
+    }
+
+    private static final class Caption extends Widget {
+        private final String text;
+        Caption(String text) { this.text = text; }
+        @Override public void draw(Gfx g, Ui ui) {
+            float u = ui.u;
+            g.text(text, x, y + h / 2, 8.5f * u, ui.theme.inkSoft, Gfx.LEFT, Gfx.BOLD);
+            float tw = g.textWidth(text, 8.5f * u, Gfx.BOLD);
+            g.fillRect(x + tw + 6 * u, y + h / 2, x + w, y + h / 2 + Math.max(1, u), ui.theme.line);
+        }
+    }
+
+    /** The dark window behind the counter and the tape. */
+    private static final class ScreenBack extends Widget {
+        @Override public void draw(Gfx g, Ui ui) { g.fillRound(x, y, x + w, y + h, 10 * ui.u, ui.theme.screen); }
+    }
+
+    /** The session name on the top bar; tap to open the list of sessions. */
+    private final class NameBar extends Widget {
+        private boolean pressed;
+        @Override public void draw(Gfx g, Ui ui) {
+            float u = ui.u;
+            String name = st().name == null || st().name.isEmpty() ? "Slil" : st().name;
+            String shown = Ui.fit(g, name, w - 22 * u, 14 * u, Gfx.BOLD);
+            g.text(shown, x + 4 * u, y + h / 2, 14 * u, pressed ? ui.theme.inkSoft : ui.theme.ink, Gfx.LEFT, Gfx.BOLD);
+            float tx = x + 4 * u + g.textWidth(shown, 14 * u, Gfx.BOLD) + 8 * u, ty = y + h / 2 + 1 * u;
+            float[] tri = {tx - 3.5f * u, ty - 2 * u, tx + 3.5f * u, ty - 2 * u, tx, ty + 2.5f * u};
+            g.poly(tri, 3, ui.theme.inkSoft);
+        }
+        @Override public boolean down(Ui ui, int id, float px, float py) { pressed = true; return true; }
+        @Override public void up(Ui ui, int id, float px, float py, boolean cancelled) {
+            pressed = false;
+            if (!cancelled && contains(px, py)) host.openSessions();
+        }
+    }
+
+    /** The big counter and the status line beside it. Tap the counter to switch between time and bars. */
+    private final class Counter extends Widget {
+        @Override public void draw(Gfx g, Ui ui) {
+            Theme th = ui.theme;
+            SessionState s = st();
+            float u = ui.u;
+            int state = engine.state();
+            double pos = engine.position();
+            String big;
+            boolean counting = state == Engine.PREROLL && pos < s.position;
+            if (s.barsCounter || (counting && s.countIn != SessionState.COUNT_RUNUP)) {
+                double beat = s.beatFrames();
+                long b = (long) Math.floor(pos / beat + 1e-9);
+                long bar = Math.floorDiv(b, (long) s.beats), inBar = Math.floorMod(b, (long) s.beats);
+                big = (bar + 1) + "." + (inBar + 1);
+            } else {
+                big = Timeline.clock(pos / Const.SR, true);
+            }
+            int col = state == Engine.RECORDING ? th.rec : th.screenInk;
+            fixed(g, big, x + 12 * u, y + 22 * u, 25 * u, col);
+
+            // Right side: tempo on top, what the machine is doing below.
+            float rx = x + w - 12 * u;
+            String tempo = fmtBpm(s.bpm) + " BPM  " + s.beats + "/" + s.unit;
+            g.text(tempo, rx, y + 14 * u, 9.5f * u, th.screenSoft, Gfx.RIGHT, Gfx.MEDIUM);
+            String status;
+            int sc = th.screenSoft;
+            if (busy) { status = "WORKING…"; sc = th.amber; }
+            else if (engine.isCalibrating()) { status = "ALIGNING…"; sc = th.amber; }
+            else if (state == Engine.RECORDING) { status = s.layer ? "REC · LAYER" : "REC"; sc = th.rec; }
+            else if (state == Engine.PREROLL) { status = s.countIn == SessionState.COUNT_RUNUP ? "RUN-UP" : "COUNT-IN"; sc = th.amber; }
+            else if (state == Engine.PLAYING) { status = "PLAY"; sc = th.green; }
+            else status = "STOP";
+            double semis = Laws.speedSemitones(s.speed);
+            if (semis != 0) status += String.format(Locale.US, "  %+.1f st", semis);
+            if (state == Engine.RECORDING && (ui.time * 2) % 1.0 < 0.5) {
+                float tw = g.textWidth(status, 9.5f * u, Gfx.BOLD);
+                g.fillCircle(rx - tw - 7 * u, y + 28 * u, 3 * u, th.rec);
+            }
+            g.text(status, rx, y + 28 * u, 9.5f * u, sc, Gfx.RIGHT, Gfx.BOLD);
+        }
+
+        /** Digits in equal-width cells, so the counter does not jitter while it runs. */
+        private void fixed(Gfx g, String s, float left, float cy, float size, int color) {
+            float cx = left;
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                float cell = (c >= '0' && c <= '9') ? size * 0.62f : size * 0.32f;
+                g.text(String.valueOf(c), cx + cell / 2, cy, size, color, Gfx.CENTER, Gfx.MEDIUM);
+                cx += cell;
+            }
+        }
+
+        @Override public boolean contains(float px, float py) { return super.contains(px, py) && px < x + w * 0.55f; }
+        @Override public boolean down(Ui ui, int id, float px, float py) { return true; }
+        @Override public void up(Ui ui, int id, float px, float py, boolean cancelled) {
+            if (!cancelled && contains(px, py)) { st().barsCounter = !st().barsCounter; changed(); }
+        }
+    }
+
+    public static String fmtBpm(double bpm) {
+        return bpm == Math.rint(bpm) ? String.valueOf((long) bpm) : String.format(Locale.US, "%.1f", bpm);
+    }
+
+    /** The head of a channel strip: number and name. Tap for the track's menu. */
+    private final class StripHead extends Widget {
+        private final int t;
+        private boolean pressed;
+        StripHead(int t) { this.t = t; }
+        @Override public void draw(Gfx g, Ui ui) {
+            Theme th = ui.theme;
+            float u = ui.u, b = 17 * u, by = y + (h - b) / 2;
+            if (pressed) g.fillRound(x, y + 2 * u, x + w, y + h - 2 * u, 6 * u, th.faceDown);
+            g.fillRound(x + 2 * u, by, x + 2 * u + b, by + b, 4.5f * u, th.track[t]);
+            g.text(String.valueOf(t + 1), x + 2 * u + b / 2, by + b / 2, 10.5f * u, 0xFF1F1E1C, Gfx.CENTER, Gfx.BOLD);
+            String nm = ts(t).name == null || ts(t).name.isEmpty() ? "TRACK" : ts(t).name;
+            float tx = x + 2 * u + b + 5 * u;
+            g.text(Ui.fit(g, nm, x + w - tx - 2 * u, 9.5f * u, Gfx.MEDIUM), tx, y + h / 2, 9.5f * u, th.inkSoft, Gfx.LEFT, Gfx.MEDIUM);
+        }
+        @Override public boolean down(Ui ui, int id, float px, float py) { pressed = true; return true; }
+        @Override public void up(Ui ui, int id, float px, float py, boolean cancelled) {
+            pressed = false;
+            if (!cancelled && contains(px, py)) host.openTrackMenu(t);
+        }
+    }
+
+    /** The record-arm button of a track. When armed it shows the input level. */
+    private final class ArmBtn extends Widget {
+        private final int t;
+        private boolean pressed;
+        private float level;
+        private double clipUntil;
+        ArmBtn(int t) { this.t = t; }
+        @Override public void tick(Ui ui, float dt) {
+            if (!ts(t).arm) { level = 0; return; }
+            float p = engine.takeInputMeter(t);
+            if (engine.takeInputClip()) clipUntil = ui.time + 1.0;
+            level = Math.max(p, level * (float) Math.exp(-dt / 0.25));
+        }
+        @Override public void draw(Gfx g, Ui ui) {
+            Theme th = ui.theme;
+            float u = ui.u, rad = 8 * u;
+            boolean armed = ts(t).arm;
+            boolean recording = armed && engine.state() == Engine.RECORDING;
+            if (armed) {
+                g.fillRound(x, y, x + w, y + h, rad, pressed ? Theme.mix(th.rec, th.ink, 0.25f) : th.rec);
+            } else {
+                g.fillRound(x, y, x + w, y + h, rad, pressed ? th.faceDown : th.face);
+                g.strokeRound(x, y, x + w, y + h, rad, 1.2f * u, th.rec);
+            }
+            int c = armed ? 0xFFFFFFFF : th.rec;
+            float cy = armed ? y + h * 0.40f : y + h / 2;
+            g.fillCircle(x + w / 2 - 15 * u, cy, 3.6f * u, recording && (ui.time * 2) % 1.0 < 0.5 ? Theme.alpha(c, 90) : c);
+            g.text("REC", x + w / 2 + 5 * u, cy, 10 * u, c, Gfx.CENTER, Gfx.BOLD);
+            if (armed) {
+                // Input level along the bottom edge.
+                float bx = x + 8 * u, bw = w - 16 * u, byy = y + h - 9 * u;
+                g.fillRound(bx, byy, bx + bw, byy + 3.5f * u, 1.7f * u, Theme.alpha(0xFFFFFFFF, 70));
+                float lw = Fader.meterHeight(level) * bw;
+                if (lw > 1) g.fillRound(bx, byy, bx + lw, byy + 3.5f * u, 1.7f * u, ui.time < clipUntil ? th.amber : 0xFFFFFFFF);
+            }
+        }
+        @Override public boolean down(Ui ui, int id, float px, float py) { pressed = true; return true; }
+        @Override public void up(Ui ui, int id, float px, float py, boolean cancelled) {
+            pressed = false;
+            if (!cancelled && contains(px, py)) host.toggleArm(t);
+        }
+    }
+
+    /** Left and right output level. */
+    private final class StereoMeter extends Widget {
+        private float l, r;
+        private double clipUntil;
+        @Override public void tick(Ui ui, float dt) {
+            float pl = engine.takeMasterL(), pr = engine.takeMasterR();
+            if (pl >= 0.999f || pr >= 0.999f) clipUntil = ui.time + 1.2;
+            float fall = (float) Math.exp(-dt / 0.28);
+            l = Math.max(pl, l * fall); r = Math.max(pr, r * fall);
+            if (l < 0.001f) l = 0;
+            if (r < 0.001f) r = 0;
+        }
+        @Override public void draw(Gfx g, Ui ui) {
+            Theme th = ui.theme;
+            float u = ui.u, bw = 5 * u, gap = 4 * u;
+            float cx = x + w / 2, top = y, bottom = y + h - 12 * u;
+            float[] v = {l, r};
+            for (int i = 0; i < 2; i++) {
+                float bx = cx + (i == 0 ? -gap / 2 - bw : gap / 2);
+                g.fillRound(bx, top, bx + bw, bottom, 2 * u, th.slot);
+                float mh = Fader.meterHeight(v[i]) * (bottom - top);
+                if (mh > 1) g.fillRound(bx, bottom - mh, bx + bw, bottom, 2 * u, ui.time < clipUntil ? th.rec : th.ink);
+            }
+            g.text("L  R", cx, y + h - 5 * u, 8 * u, th.inkSoft, Gfx.CENTER, Gfx.MEDIUM);
+        }
+    }
+
+    /** The tempo readout; tap to type a tempo. */
+    private final class BpmBox extends Widget {
+        private boolean pressed;
+        @Override public void draw(Gfx g, Ui ui) {
+            Theme th = ui.theme;
+            float u = ui.u;
+            g.fillRound(x, y, x + w, y + h, 8 * u, pressed ? Theme.mix(th.screen, th.screenInk, 0.2f) : th.screen);
+            g.text(fmtBpm(st().bpm), x + w / 2, y + h / 2, 15 * u, th.screenInk, Gfx.CENTER, Gfx.MEDIUM);
+        }
+        @Override public boolean down(Ui ui, int id, float px, float py) { pressed = true; return true; }
+        @Override public void up(Ui ui, int id, float px, float py, boolean cancelled) {
+            pressed = false;
+            if (!cancelled && contains(px, py)) host.editTempo();
+        }
+    }
+}

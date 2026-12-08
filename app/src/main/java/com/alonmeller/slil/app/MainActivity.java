@@ -1,0 +1,957 @@
+package com.alonmeller.slil.app;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Toast;
+
+import com.alonmeller.slil.core.Const;
+import com.alonmeller.slil.core.engine.Engine;
+import com.alonmeller.slil.core.engine.Ops;
+import com.alonmeller.slil.core.engine.UndoStack;
+import com.alonmeller.slil.core.io.WavWriter;
+import com.alonmeller.slil.core.model.Session;
+import com.alonmeller.slil.core.model.SessionStore;
+import com.alonmeller.slil.core.model.TrackState;
+import com.alonmeller.slil.ui.Panel;
+import com.alonmeller.slil.ui.Strings;
+import com.alonmeller.slil.ui.Theme;
+import com.alonmeller.slil.ui.Timeline;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** The app: holds the session, the panel and the audio loop, and answers the panel's requests. */
+@SuppressWarnings("deprecation")       // the older system-UI and vibrator calls still cover Android 8
+public final class MainActivity extends Activity implements Panel.Host, Engine.Listener, AudioIo.Events {
+    private static final int REQ_MIC = 1, REQ_IMPORT = 2, REQ_SAVE = 3, REQ_OPEN_ZIP = 4, REQ_NOTIFY = 5;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService work = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "slil-work");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private Prefs prefs;
+    private SessionStore store;
+    private Session session;
+    private Engine engine;
+    private AudioIo io;
+    private Panel panel;
+    private PanelView view;
+    private AudioService service;
+    private boolean bound;
+    private boolean micGranted;
+    private File saveSource;
+    private String saveName;
+    private int importTrack = -1, importSecond = -1;
+    private long importAt;
+    private boolean sessionZipImport;
+    private Dialogs.Progress progress;
+
+    private final ServiceConnection conn = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            service = ((AudioService.Local) binder).service();
+            service.setStopHandler(() -> { if (engine != null) engine.stop(); });
+            bound = true;
+            syncService();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) { service = null; bound = false; }
+    };
+
+    // ------------------------------------------------------------ lifecycle
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = new Prefs(this);
+        applyLanguage();
+        ShareProvider.cleanOld(this);
+        store = new SessionStore(new File(getFilesDir(), "sessions"));
+        engine = new Engine(new File(getCacheDir(), "undo"));
+        engine.setListener(this);
+        engine.start();
+        openLastSession();
+        panel = new Panel(engine, this);
+        applyTheme();
+        view = new PanelView(this, panel);
+        setContentView(view);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        io = new AudioIo(this, engine, prefs, this);
+        micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        bindService(new Intent(this, AudioService.class), conn, Context.BIND_AUTO_CREATE);
+        if (!micGranted) requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        }
+        if (!prefs.seenHelp()) {
+            prefs.setSeenHelp(true);
+            main.post(this::openHelp);
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        io.start(micGranted);
+        applyKeepAwake();
+        tick();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        saveSoon();
+        // While the tape is rolling the service keeps the audio alive in the background.
+        if (!engine.isRolling()) io.stop();
+    }
+
+    @Override protected void onDestroy() {
+        if (bound) { try { unbindService(conn); } catch (RuntimeException ignored) { } bound = false; }
+        io.stop();
+        engine.awaitIdle(2000);
+        engine.shutdown();
+        saveNow();
+        if (session != null) session.close();
+        work.shutdown();
+        stopService(new Intent(this, AudioService.class));
+        super.onDestroy();
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        applyTheme();
+        panel.relayout();
+    }
+
+    private void applyKeepAwake() {
+        if (prefs.keepAwake()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void applyLanguage() {
+        int l = prefs.language();
+        if (l == Prefs.LANG_AUTO) {
+            String lang = Locale.getDefault().getLanguage();
+            Strings.hebrew = "he".equals(lang) || "iw".equals(lang);
+        } else {
+            Strings.hebrew = l == Prefs.LANG_HE;
+        }
+    }
+
+    private void applyTheme() {
+        int t = prefs.theme();
+        boolean dark;
+        if (t == Prefs.THEME_AUTO) {
+            dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        } else {
+            dark = t == Prefs.THEME_DARK;
+        }
+        panel.theme = dark ? Theme.dark() : Theme.light();
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(panel.theme.panel));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            View d = getWindow().getDecorView();
+            int flags = d.getSystemUiVisibility();
+            flags = dark ? (flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            d.setSystemUiVisibility(flags);
+        }
+        getWindow().setStatusBarColor(panel.theme.panel);
+        getWindow().setNavigationBarColor(panel.theme.panel);
+        panel.invalidate();
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] granted) {
+        if (req == REQ_MIC) {
+            micGranted = granted.length > 0 && granted[0] == PackageManager.PERMISSION_GRANTED;
+            if (!micGranted) toastText(Strings.get("mic_denied"));
+            io.restart(micGranted);
+            if (micGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- session
+
+    private void openLastSession() {
+        String id = prefs.lastSession();
+        Session s = null;
+        if (id != null) s = tryOpen(id);
+        if (s == null) {
+            List<SessionStore.Info> list = store.list();
+            if (!list.isEmpty()) s = tryOpen(list.get(0).id());
+        }
+        if (s == null) {
+            try {
+                s = store.create(Strings.get("session_default", 1));
+            } catch (IOException e) {
+                finish();
+                return;
+            }
+        }
+        session = s;
+        prefs.setLastSession(s.dir.getName());
+        engine.attach(s);
+    }
+
+    private Session tryOpen(String id) {
+        try { return store.open(id); } catch (IOException e) { return null; }
+    }
+
+    /** Closes the current session and opens another. */
+    private void switchTo(String id) {
+        if (!engine.beginExclusive()) { toast("err_busy"); return; }
+        try {
+            saveNow();
+            Session s = tryOpen(id);
+            if (s == null) { toastText(Strings.get("failed", id)); return; }
+            Session old = session;
+            session = s;
+            prefs.setLastSession(id);
+            engine.attach(s);
+            if (old != null) old.close();
+            panel.invalidate();
+        } finally {
+            engine.endExclusive();
+        }
+    }
+
+    private void saveSoon() { work.execute(this::saveNow); }
+
+    private synchronized void saveNow() {
+        Session s = session;
+        if (s == null) return;
+        try {
+            if (engine.state() == Engine.STOPPED) s.state.position = (long) Math.max(0, engine.position());
+            s.save();
+        } catch (IOException ignored) {
+            // A failed save of the settings must not interrupt playing.
+        }
+    }
+
+    /** Runs every so often while the app is in front: keeps the service and the saved state in step. */
+    private void tick() {
+        syncService();
+        if (session != null && session.isDirty() && !engine.isRolling()) saveSoon();
+        main.postDelayed(this::tick, 1000);
+    }
+
+    private void syncService() {
+        AudioService s = service;
+        if (s == null) return;
+        if (engine.isRolling()) startService(new Intent(this, AudioService.class));
+        s.updateState(engine);
+    }
+
+    // ------------------------------------------------------------ Panel.Host
+
+    @Override public void toggleArm(int t) {
+        TrackState ts = session.state.tracks[t];
+        if (!ts.arm && !micGranted) {
+            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        if (!engine.setArm(t, !ts.arm)) return;
+        haptic();
+        if (ts.arm && !engine.monitorAllowed() && !prefs.seenPhonesHint() && session.songFrames() > 0) {
+            prefs.setSeenPhonesHint(true);
+            toast("speaker_hint");
+        }
+        session.markDirty();
+        panel.invalidate();
+    }
+
+    @Override public void undo() { undoRedo(true); }
+    @Override public void redo() { undoRedo(false); }
+
+    private void undoRedo(boolean isUndo) {
+        int kind = isUndo ? engine.undoStack().undoKind() : engine.undoStack().redoKind();
+        runJob(Strings.get("working"), pg -> {
+            boolean ok = isUndo ? engine.undo() : engine.redo();
+            if (ok) main.post(() -> toastText(Strings.get(isUndo ? "undone" : "redone", Strings.get("kind_" + kind))));
+        });
+    }
+
+    @Override public void openMenu() {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        add(items, acts, Strings.get("menu_sessions"), this::openSessions);
+        add(items, acts, Strings.get("menu_new"), this::newSession);
+        add(items, acts, Strings.get("menu_import"), () -> pickAudio(-1));
+        add(items, acts, Strings.get("menu_export"), this::openExport);
+        add(items, acts, Strings.get("menu_merge"), this::openMerge);
+        add(items, acts, Strings.get("menu_align"), this::openAlign);
+        add(items, acts, Strings.get("menu_settings"), this::openSettings);
+        add(items, acts, Strings.get("menu_help"), this::openHelp);
+        add(items, acts, Strings.get("menu_about"), this::openAbout);
+        Dialogs.menu(this, Strings.get("menu_title"), items, i -> acts.get(i).run());
+    }
+
+    private static void add(List<String> items, List<Runnable> acts, String label, Runnable r) {
+        items.add(label);
+        acts.add(r);
+    }
+
+    @Override public void openTrackMenu(int t) {
+        TrackState ts = session.state.tracks[t];
+        boolean has = session.tracks[t].frames() > 0;
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        add(items, acts, Strings.get("track_rename"), () -> Dialogs.text(this, Strings.get("track_name"), ts.name, false, s -> {
+            ts.name = s;
+            session.markDirty();
+            panel.invalidate();
+        }));
+        if (io.inputChannels() > 1) {
+            add(items, acts, Strings.get("track_input"), () -> pickInputChannel(t));
+        }
+        add(items, acts, Strings.get("track_import"), () -> pickAudio(t));
+        if (has) {
+            add(items, acts, Strings.get("track_clear"), () -> confirmTrack(t, "track_clear", () -> runJob(null, pg -> Ops.clearTrack(engine, t))));
+            add(items, acts, Strings.get("track_erase"), () -> {
+                if (!session.state.marksValid()) { toast("need_marks"); return; }
+                long a = session.state.markA, b = session.state.markB;
+                runJob(null, pg -> Ops.eraseRange(engine, t, a, b));
+            });
+            add(items, acts, Strings.get("track_reverse"), () -> runJob(Strings.get("working"), pg -> Ops.reverseTrack(engine, t)));
+            add(items, acts, Strings.get("track_merge"), () -> openMergeInto(t));
+            add(items, acts, Strings.get("track_share"), () -> exportStem(t));
+        }
+        add(items, acts, Strings.get("track_reset"), () -> {
+            ts.resetStrip();
+            session.markDirty();
+            panel.invalidate();
+        });
+        Dialogs.menu(this, Strings.get("track_title", t + 1), items, i -> acts.get(i).run());
+    }
+
+    private void confirmTrack(int t, String what, Runnable run) {
+        Dialogs.confirm(this, Strings.get("track_title", t + 1), Strings.get(what) + "?", Strings.get("ok"), run);
+    }
+
+    private void pickInputChannel(int t) {
+        int n = Math.max(1, io.inputChannels());
+        List<String> items = new ArrayList<>();
+        for (int i = 0; i < n; i++) items.add(Strings.get("track_input_n", i + 1));
+        Dialogs.menu(this, Strings.get("track_input"), items, i -> {
+            session.state.tracks[t].input = i;
+            session.markDirty();
+            panel.invalidate();
+        });
+    }
+
+    @Override public void openSessions() {
+        List<SessionStore.Info> list = store.list();
+        List<String> items = new ArrayList<>();
+        for (SessionStore.Info i : list) {
+            String when = i.seconds <= 0 ? Strings.get("session_empty") : Timeline.clock(i.seconds, false);
+            boolean open = session != null && i.dir.equals(session.dir);
+            items.add(i.name + "   · " + when + (open ? "  · " + Strings.get("session_current") : ""));
+        }
+        items.add(Strings.get("menu_new"));
+        items.add(Strings.get("session_import_zip"));
+        Dialogs.menu(this, Strings.get("sessions_title"), items, i -> {
+            if (i == list.size()) { newSession(); return; }
+            if (i == list.size() + 1) { openSessionZip(); return; }
+            SessionStore.Info info = list.get(i);
+            if (session != null && info.dir.equals(session.dir)) sessionActions(info, true);
+            else sessionActions(info, false);
+        });
+    }
+
+    private void sessionActions(SessionStore.Info info, boolean isOpen) {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        if (!isOpen) add(items, acts, Strings.get("ok"), () -> switchTo(info.id()));
+        add(items, acts, Strings.get("session_rename"), () -> Dialogs.text(this, Strings.get("session_name"), info.name, false, s -> {
+            if (s.isEmpty()) return;
+            if (isOpen) { session.state.name = s; session.markDirty(); saveSoon(); }
+            else {
+                try { store.rename(info, s); } catch (IOException e) { toastText(Strings.get("failed", e.getMessage())); }
+            }
+            panel.invalidate();
+        }));
+        add(items, acts, Strings.get("session_duplicate"), () -> {
+            if (isOpen) saveNow();
+            work.execute(() -> {
+                try {
+                    String id = store.duplicate(info, Strings.get("session_copy", info.name));
+                    main.post(() -> switchTo(id));
+                } catch (IOException e) {
+                    main.post(() -> toastText(Strings.get("failed", e.getMessage())));
+                }
+            });
+        });
+        add(items, acts, Strings.get("export_session"), () -> exportSessionZip(info, isOpen));
+        add(items, acts, Strings.get("delete"), () -> Dialogs.confirm(this, Strings.get("delete"),
+                Strings.get("session_delete_q", info.name), Strings.get("delete"), () -> {
+            if (isOpen) {
+                List<SessionStore.Info> others = store.list();
+                String next = null;
+                for (SessionStore.Info o : others) if (!o.dir.equals(info.dir)) { next = o.id(); break; }
+                if (next == null) {
+                    try { next = store.create(Strings.get("session_default", others.size() + 1)).dir.getName(); }
+                    catch (IOException e) { toastText(Strings.get("failed", e.getMessage())); return; }
+                }
+                switchTo(next);
+            }
+            store.delete(info);
+            panel.invalidate();
+        }));
+        Dialogs.menu(this, info.name, items, i -> acts.get(i).run());
+    }
+
+    private void newSession() {
+        Dialogs.text(this, Strings.get("session_name"), Strings.get("session_default", store.list().size() + 1), false, name -> {
+            try {
+                Session s = store.create(name.isEmpty() ? Strings.get("session_default", store.list().size() + 1) : name);
+                String id = s.dir.getName();
+                s.close();
+                switchTo(id);
+            } catch (IOException e) {
+                toastText(Strings.get("failed", e.getMessage()));
+            }
+        });
+    }
+
+    @Override public void openHelp() { Dialogs.help(this, Guide.text()); }
+
+    private void openAbout() {
+        String version = "1.0";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) { }
+        Dialogs.message(this, getString(com.alonmeller.slil.R.string.app_name), Strings.get("about_text", version));
+    }
+
+    @Override public void openInputMenu() {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        int[] kinds = {Prefs.IN_AUTO, Prefs.IN_BUILTIN, Prefs.IN_WIRED, Prefs.IN_USB, Prefs.IN_BT};
+        String[] keys = {"input_auto", "input_builtin", "input_wired", "input_usb", "input_bt"};
+        for (int i = 0; i < kinds.length; i++) {
+            final int k = kinds[i];
+            String mark = prefs.inputChoice() == k ? "✓  " : "    ";
+            add(items, acts, mark + Strings.get(keys[i]), () -> {
+                prefs.setInputChoice(k);
+                io.restart(micGranted);
+            });
+        }
+        add(items, acts, (prefs.rawMic() ? "✓  " : "    ") + Strings.get("input_raw"), () -> {
+            prefs.setRawMic(!prefs.rawMic());
+            io.restart(micGranted);
+        });
+        Dialogs.menu(this, Strings.get("input_title"), items, i -> acts.get(i).run());
+    }
+
+    @Override public void editTempo() {
+        Dialogs.text(this, Strings.get("tempo_title"), Panel.fmtBpm(session.state.bpm), true, s -> {
+            try {
+                double v = Double.parseDouble(s.replace(',', '.'));
+                if (v >= 30 && v <= 300) {
+                    session.state.bpm = v;
+                    session.markDirty();
+                    panel.invalidate();
+                }
+            } catch (NumberFormatException ignored) { }
+        });
+    }
+
+    private void openSettings() {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        String[] themes = {"set_theme_auto", "set_theme_light", "set_theme_dark"};
+        for (int i = 0; i < themes.length; i++) {
+            final int k = i;
+            add(items, acts, (prefs.theme() == i ? "✓  " : "    ") + Strings.get("set_theme") + ": " + Strings.get(themes[i]), () -> {
+                prefs.setTheme(k);
+                applyTheme();
+            });
+        }
+        String[] langs = {Strings.get("set_lang_auto"), "English", "עברית"};
+        for (int i = 0; i < langs.length; i++) {
+            final int k = i;
+            add(items, acts, (prefs.language() == i ? "✓  " : "    ") + Strings.get("set_language") + ": " + langs[i], () -> {
+                prefs.setLanguage(k);
+                applyLanguage();
+                panel.relayout();
+            });
+        }
+        add(items, acts, (prefs.keepAwake() ? "✓  " : "    ") + Strings.get("set_awake"), () -> {
+            prefs.setKeepAwake(!prefs.keepAwake());
+            applyKeepAwake();
+        });
+        add(items, acts, (prefs.haptics() ? "✓  " : "    ") + Strings.get("set_haptics"), () -> prefs.setHaptics(!prefs.haptics()));
+        Dialogs.menu(this, Strings.get("settings_title"), items, i -> acts.get(i).run());
+    }
+
+    @Override public void toast(String key) { toastText(Strings.get(key)); }
+
+    private void toastText(String s) {
+        main.post(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show());
+    }
+
+    @Override public void haptic() {
+        if (!prefs.haptics()) return;
+        Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        if (v == null || !v.hasVibrator()) return;
+        try { v.vibrate(VibrationEffect.createOneShot(12, 60)); } catch (RuntimeException ignored) { }
+    }
+
+    // ------------------------------------------------------- engine listener
+
+    @Override public void onStopped() {
+        main.post(() -> {
+            syncService();
+            saveSoon();
+            panel.invalidate();
+        });
+    }
+
+    @Override public void onTake(boolean recorded) {
+        main.post(() -> {
+            saveSoon();
+            panel.invalidate();
+        });
+    }
+
+    @Override public void onError(String code) {
+        main.post(() -> {
+            toastText(Strings.get("err_" + code));
+            panel.invalidate();
+        });
+    }
+
+    @Override public void onCalibrated(boolean ok, int frames, float confidence) {
+        main.post(() -> {
+            if (progress != null) { progress.dismiss(); progress = null; }
+            if (ok) {
+                prefs.setLatencyOffset(prefs.latencyOffset() + frames);
+                toastText(Strings.get("align_ok", ms(prefs.latencyOffset())));
+            } else {
+                toastText(Strings.get("align_fail"));
+            }
+        });
+    }
+
+    private static String ms(int frames) {
+        return String.format(Locale.US, "%.0f", frames * 1000.0 / Const.SR);
+    }
+
+    // ---------------------------------------------------------- audio events
+
+    @Override public void onStarted(int inputChannels, String routeName, boolean monitorSafe) {
+        main.post(() -> {
+            panel.inputName = micGranted ? routeName : Strings.get("input_builtin");
+            panel.invalidate();
+        });
+    }
+
+    @Override public void onLost() {
+        main.post(() -> {
+            // The route changed under us (headphones pulled out, interface unplugged): start again.
+            if (!isFinishing()) io.restart(micGranted);
+        });
+    }
+
+    // ----------------------------------------------------------- background
+
+    private interface Job { void run(Ops.Progress pg) throws IOException; }
+
+    /** Runs a job off the main thread, with a progress box when it is given a title. */
+    private void runJob(String title, Job job) {
+        if (engine.isRolling()) { toast("err_busy"); return; }
+        final Dialogs.Progress pg = title == null ? null : new Dialogs.Progress(this, title, null);
+        panel.busy = true;
+        panel.invalidate();
+        work.execute(() -> {
+            String error = null;
+            try {
+                job.run(new Ops.Progress() {
+                    @Override public void update(float f) { if (pg != null) main.post(() -> pg.set(f)); }
+                    @Override public boolean cancelled() { return pg != null && pg.cancelled; }
+                });
+            } catch (Ops.Cancelled c) {
+                error = "";
+            } catch (IOException | RuntimeException e) {
+                error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            final String err = error;
+            main.post(() -> {
+                panel.busy = false;
+                if (pg != null) pg.dismiss();
+                if (err != null && !err.isEmpty()) toastText(Strings.get("failed", err));
+                panel.invalidate();
+                saveSoon();
+            });
+        });
+    }
+
+    // --------------------------------------------------------------- merge
+
+    private void openMerge() { openMergeInto(-1); }
+
+    private void openMergeInto(int dest) {
+        String[] boxes = new String[Const.TRACKS + 1];
+        boolean[] checked = new boolean[Const.TRACKS + 1];
+        String[] radios = new String[Const.TRACKS];
+        for (int t = 0; t < Const.TRACKS; t++) {
+            String nm = session.state.tracks[t].name;
+            String label = Strings.get("track_title", t + 1) + (nm == null || nm.isEmpty() ? "" : " · " + nm);
+            boolean has = session.tracks[t].frames() > 0;
+            boxes[t] = label + (has ? "" : "  (" + Strings.get("track_empty") + ")");
+            checked[t] = has && t != dest;
+            radios[t] = label;
+        }
+        boxes[Const.TRACKS] = Strings.get("merge_echo");
+        checked[Const.TRACKS] = true;
+        int picked = dest >= 0 ? dest : firstEmptyOrLast();
+        Dialogs.choices(this, Strings.get("merge_title"), Strings.get("merge_note"), boxes, checked,
+                Strings.get("merge_dest"), radios, picked, (cb, radio) -> {
+            boolean[] sources = new boolean[Const.TRACKS];
+            int count = 0;
+            for (int t = 0; t < Const.TRACKS; t++) {
+                sources[t] = cb[t] && session.tracks[t].frames() > 0;
+                if (sources[t]) count++;
+            }
+            if (count == 0 || radio < 0) { toast("merge_need"); return; }
+            final boolean echo = cb[Const.TRACKS];
+            final int to = radio;
+            runJob(Strings.get("working"), pg -> Ops.merge(engine, sources, to, echo, pg));
+        });
+    }
+
+    private int firstEmptyOrLast() {
+        for (int t = 0; t < Const.TRACKS; t++) if (session.tracks[t].frames() == 0) return t;
+        return Const.TRACKS - 1;
+    }
+
+    // -------------------------------------------------------------- import
+
+    private void pickAudio(int track) {
+        importTrack = track;
+        sessionZipImport = false;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"audio/*", "video/*", "application/ogg"});
+        startActivityForResult(i, REQ_IMPORT);
+    }
+
+    private void openSessionZip() {
+        sessionZipImport = true;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*");
+        startActivityForResult(i, REQ_OPEN_ZIP);
+    }
+
+    @Override protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        if (req == REQ_IMPORT) askImportTarget(uri);
+        else if (req == REQ_OPEN_ZIP) importZip(uri);
+        else if (req == REQ_SAVE) saveTo(uri);
+    }
+
+    private void askImportTarget(Uri uri) {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        long head = (long) Math.max(0, engine.position());
+        if (importTrack >= 0) {
+            final int t = importTrack;
+            add(items, acts, Strings.get("import_at_start"), () -> startImport(uri, t, -1, 0));
+            if (head > Const.SR / 10) add(items, acts, Strings.get("import_at_head"), () -> startImport(uri, t, -1, head));
+        } else {
+            for (int t = 0; t < Const.TRACKS; t++) {
+                final int k = t;
+                add(items, acts, Strings.get("track_title", t + 1), () -> startImport(uri, k, -1, 0));
+            }
+            for (int t = 0; t + 1 < Const.TRACKS; t += 2) {
+                final int k = t;
+                add(items, acts, Strings.get("import_stereo", t + 1, t + 2), () -> startImport(uri, k, k + 1, 0));
+            }
+        }
+        Dialogs.menu(this, Strings.get("import_to"), items, i -> acts.get(i).run());
+    }
+
+    private void startImport(Uri uri, int t1, int t2, long at) {
+        importTrack = t1;
+        importSecond = t2;
+        importAt = at;
+        runJob(Strings.get("import_reading"), pg -> {
+            File a = engine.undoStack().newFile(".imp");
+            File b = t2 >= 0 ? engine.undoStack().newFile(".imp") : null;
+            File[] dst = b == null ? new File[] {a} : new File[] {a, b};
+            try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+                if (pfd == null) throw new IOException("cannot open");
+                long frames;
+                try (InputStream in = new FileInputStream(pfd.getFileDescriptor())) {
+                    frames = Ops.wavToTape(in, dst, pg);
+                } catch (IOException notWav) {
+                    // Not a WAV: let the phone's own decoders have a go.
+                    try (android.os.ParcelFileDescriptor p2 = getContentResolver().openFileDescriptor(uri, "r")) {
+                        if (p2 == null) throw new IOException("cannot open");
+                        android.media.MediaExtractor ex = new android.media.MediaExtractor();
+                        try {
+                            ex.setDataSource(p2.getFileDescriptor());
+                            frames = Media.decodeToTape(ex, dst, pg);
+                        } finally {
+                            ex.release();
+                        }
+                    }
+                }
+                if (frames <= 0) throw new IOException(Strings.get("import_bad"));
+            } catch (RuntimeException bad) {
+                for (File f : dst) f.delete();
+                throw new IOException(Strings.get("import_bad"));
+            }
+            int[] tracks = b == null ? new int[] {t1} : new int[] {t1, t2};
+            Ops.importToTracks(engine, tracks, dst, at);
+        });
+    }
+
+    private void importZip(Uri uri) {
+        runJob(Strings.get("import_reading"), pg -> {
+            String name = displayName(uri);
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("cannot open");
+                String id = Ops.importSessionZip(store, in, name);
+                main.post(() -> switchTo(id));
+            }
+        });
+    }
+
+    private String displayName(Uri uri) {
+        String name = Strings.get("session_default", store.list().size() + 1);
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (i >= 0) {
+                    String n = c.getString(i);
+                    if (n != null && !n.isEmpty()) {
+                        int dot = n.lastIndexOf('.');
+                        name = dot > 0 ? n.substring(0, dot) : n;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) { }
+        return name;
+    }
+
+    // -------------------------------------------------------------- export
+
+    private void openExport() {
+        if (session.isEmpty()) { toast("nothing_to_export"); return; }
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        add(items, acts, Strings.get("export_mix_wav"), () -> exportMix(WavWriter.PCM24, false));
+        add(items, acts, Strings.get("export_mix_wav16"), () -> exportMix(WavWriter.PCM16, false));
+        add(items, acts, Strings.get("export_mix_m4a"), () -> exportMix(0, true));
+        add(items, acts, Strings.get("export_stems"), this::exportAllStems);
+        add(items, acts, Strings.get("export_session"), () -> exportSessionZip(null, true));
+        Dialogs.menu(this, Strings.get("export_title"), items, i -> acts.get(i).run());
+    }
+
+    private String fileBase() {
+        String n = session.state.name;
+        if (n == null || n.trim().isEmpty()) n = "Slil";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n.length() && b.length() < 40; i++) {
+            char c = n.charAt(i);
+            b.append("\\/:*?\"<>|".indexOf(c) >= 0 ? ' ' : c);
+        }
+        return b.toString().trim();
+    }
+
+    private void exportMix(int format, boolean m4a) {
+        final String name = fileBase() + (m4a ? ".m4a" : ".wav");
+        runJob(Strings.get("export_rendering"), pg -> {
+            File out = new File(ShareProvider.shareDir(this), name);
+            if (m4a) Media.renderMixToM4a(session, out, pg);
+            else if (Ops.exportMixWav(session, out, format, pg) <= 0) throw new IOException(Strings.get("nothing_to_export"));
+            main.post(() -> offerFile(out));
+        });
+    }
+
+    private void exportStem(int t) {
+        if (session.tracks[t].frames() == 0) { toast("track_empty"); return; }
+        String nm = session.state.tracks[t].name;
+        final String name = fileBase() + " - " + (nm == null || nm.isEmpty() ? (t + 1) + "" : nm) + ".wav";
+        runJob(Strings.get("export_rendering"), pg -> {
+            File out = new File(ShareProvider.shareDir(this), name);
+            Ops.exportTrackWav(session, t, out, WavWriter.PCM24, pg);
+            main.post(() -> offerFile(out));
+        });
+    }
+
+    private void exportAllStems() {
+        runJob(Strings.get("export_rendering"), pg -> {
+            List<Uri> uris = new ArrayList<>();
+            int done = 0;
+            for (int t = 0; t < Const.TRACKS; t++) {
+                if (session.tracks[t].frames() == 0) continue;
+                String nm = session.state.tracks[t].name;
+                File out = new File(ShareProvider.shareDir(this), fileBase() + " - " + (t + 1)
+                        + (nm == null || nm.isEmpty() ? "" : " " + nm) + ".wav");
+                final int step = done;
+                Ops.exportTrackWav(session, t, out, WavWriter.PCM24, new Ops.Progress() {
+                    @Override public void update(float f) { pg.update((step + f) / Const.TRACKS); }
+                    @Override public boolean cancelled() { return pg.cancelled(); }
+                });
+                uris.add(ShareProvider.uriFor(this, out));
+                done++;
+            }
+            if (uris.isEmpty()) throw new IOException(Strings.get("nothing_to_export"));
+            main.post(() -> shareMany(uris));
+        });
+    }
+
+    private void exportSessionZip(SessionStore.Info info, boolean current) {
+        final String name = (info != null ? info.name : fileBase()) + ".zip";
+        runJob(Strings.get("export_rendering"), pg -> {
+            File out = new File(ShareProvider.shareDir(this), name);
+            Session s = current ? session : store.open(info.id());
+            try (OutputStream o = new FileOutputStream(out)) {
+                Ops.exportSessionZip(s, o, pg);
+            } finally {
+                if (!current) s.close();
+            }
+            main.post(() -> offerFile(out));
+        });
+    }
+
+    /** Asks whether to share the finished file or save it on the phone. */
+    private void offerFile(File f) {
+        saveSource = f;
+        saveName = f.getName();
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        add(items, acts, Strings.get("share"), () -> shareOne(f));
+        add(items, acts, Strings.get("save"), () -> {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(mimeOf(f.getName()))
+                    .putExtra(Intent.EXTRA_TITLE, f.getName());
+            startActivityForResult(i, REQ_SAVE);
+        });
+        Dialogs.menu(this, Strings.get("export_what"), items, i -> acts.get(i).run());
+    }
+
+    private static String mimeOf(String name) {
+        String n = name.toLowerCase(Locale.US);
+        if (n.endsWith(".wav")) return "audio/wav";
+        if (n.endsWith(".m4a")) return "audio/mp4";
+        if (n.endsWith(".zip")) return "application/zip";
+        return "application/octet-stream";
+    }
+
+    private void shareOne(File f) {
+        Uri u = ShareProvider.uriFor(this, f);
+        Intent i = new Intent(Intent.ACTION_SEND)
+                .setType(mimeOf(f.getName()))
+                .putExtra(Intent.EXTRA_STREAM, u)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(i, Strings.get("share")));
+    }
+
+    private void shareMany(List<Uri> uris) {
+        Intent i = new Intent(Intent.ACTION_SEND_MULTIPLE)
+                .setType("audio/*")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(uris))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(i, Strings.get("share")));
+    }
+
+    private void saveTo(Uri uri) {
+        final File src = saveSource;
+        if (src == null) return;
+        runJob(Strings.get("working"), pg -> {
+            try (InputStream in = new FileInputStream(src); OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new IOException("cannot write");
+                byte[] buf = new byte[1 << 16];
+                long total = Math.max(1, src.length()), done = 0;
+                int r;
+                while ((r = in.read(buf)) > 0) {
+                    if (pg.cancelled()) throw new Ops.Cancelled();
+                    out.write(buf, 0, r);
+                    done += r;
+                    pg.update(done / (float) total);
+                }
+            }
+            main.post(() -> toastText(Strings.get("saved_to", saveName)));
+        });
+    }
+
+    // ----------------------------------------------------------- alignment
+
+    private void openAlign() {
+        String route = panel.inputName;
+        String body = Strings.get("align_text", route, ms(prefs.latencyOffset()));
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        add(items, acts, Strings.get("align_start"), this::runAlign);
+        add(items, acts, Strings.get("align_manual"), () -> Dialogs.text(this, Strings.get("align_manual"), ms(prefs.latencyOffset()), true, s -> {
+            try {
+                double v = Double.parseDouble(s.replace(',', '.'));
+                prefs.setLatencyOffset((int) Math.round(v * Const.SR / 1000.0));
+                toastText(Strings.get("align_ok", ms(prefs.latencyOffset())));
+            } catch (NumberFormatException ignored) { }
+        }));
+        add(items, acts, Strings.get("align_reset"), () -> {
+            prefs.setLatencyOffset(0);
+            toastText(Strings.get("align_ok", "0"));
+        });
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(Strings.get("align_title"))
+                .setMessage(body)
+                .setNegativeButton(Strings.get("close"), null)
+                .setItems(items.toArray(new String[0]), (d, w) -> acts.get(w).run())
+                .show();
+    }
+
+    private void runAlign() {
+        if (!micGranted) { toast("align_need_mic"); return; }
+        if (!engine.startCalibration()) { toast("err_busy"); return; }
+        progress = new Dialogs.Progress(this, Strings.get("align_title"), null);
+        progress.setText(Strings.get("align_title"));
+        final long started = System.currentTimeMillis();
+        main.post(new Runnable() {
+            @Override public void run() {
+                if (progress == null) return;
+                float f = (System.currentTimeMillis() - started) / 3500f;
+                progress.set(f);
+                if (f < 1.2f) main.postDelayed(this, 60);
+            }
+        });
+    }
+}

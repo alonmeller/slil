@@ -1,0 +1,86 @@
+package com.alonmeller.slil.app;
+
+import com.alonmeller.slil.ui.Strings;
+
+/** The built-in guide, in English and Hebrew. */
+public final class Guide {
+    private Guide() {}
+
+    private static final String EN =
+            "Slil is a four-track tape recorder. Record on one track, listen to it while you record the next, "
+            + "and mix the four together.\n\n"
+            + "FIRST TAKE\n"
+            + "1. Tap the red REC button under track 1 to arm it. Its level bar shows what the microphone hears.\n"
+            + "2. Press the big round button at the bottom right. If the count-in is on, you get a bar of clicks first.\n"
+            + "3. Press the square to stop. Press the triangle to listen back.\n\n"
+            + "ADDING A PART\n"
+            + "Arm another track and record again. You hear what you have while you play the new part. "
+            + "Use headphones: through the speaker, the old tracks leak into the microphone.\n\n"
+            + "THE TAPE WINDOW\n"
+            + "Drag to move the tape, pinch to zoom, tap the ruler to jump. Two taps on the tracks show the whole song, "
+            + "two more go back. Tap the big counter to switch between minutes and bars.\n\n"
+            + "A AND B\n"
+            + "A and B mark a stretch of the song. Drag their flags on the ruler to move them; hold A or B to clear them.\n"
+            + "LOOP plays that stretch round and round. Recording in a loop keeps the last pass.\n"
+            + "PUNCH records only between the marks: the tape rolls in before A, drops into record at A, and drops out at B. "
+            + "The joins are cross-faded, so nothing clicks.\n"
+            + "You can also punch by hand: while playing, press the round button to drop in, and again to drop out.\n\n"
+            + "THE CHANNEL STRIP\n"
+            + "The fader sets the level; two taps bring it back to 0 dB. HI and LO are the tone controls, "
+            + "COMP evens out the loud and quiet parts, ECHO sends the track to the echo, PAN places it left or right. "
+            + "M silences a track, S plays it alone. Two taps on any knob return it to the middle.\n"
+            + "Tap a track's name for its own menu: rename, import, clear, reverse, merge, or share it as a file.\n\n"
+            + "THE MASTER PAGE\n"
+            + "ECHO is a tape echo with a spring reverb. TIME is the gap between repeats, REPEAT how many there are, "
+            + "SPRING how much reverb, LEVEL how loud the whole thing is. SYNC locks the repeats to the tempo.\n"
+            + "SPEED is the varispeed: it changes pitch and tempo together, in semitones, for playing back and for recording. "
+            + "Record at half speed and play back at normal speed, and your part sounds an octave up.\n"
+            + "WEAR adds the wobble, the softened peaks and the dulled top of a worn cassette.\n"
+            + "LAYER adds new recordings to what is on the track instead of replacing it.\n\n"
+            + "SOUNDING RIGHT\n"
+            + "Every phone delays sound a little. Slil measures the delay by itself, and Align recording (in the menu) "
+            + "fine-tunes it. If your overdubs sit slightly early or late, run that test once.\n\n"
+            + "SAVING AND SHARING\n"
+            + "Everything is saved as you work. The menu exports the full mix (WAV or M4A), every track as its own file, "
+            + "or the whole session as a ZIP you can keep or move to another phone.\n\n"
+            + "Nothing leaves your phone: no account, no ads, nothing collected.";
+
+    private static final String HE =
+            "סליל הוא מקליט ארבעה ערוצים בסגנון טייפ. מקליטים ערוץ אחד, שומעים אותו בזמן שמקליטים את הבא, וממזגים את הארבעה יחד.\n\n"
+            + "הטייק הראשון\n"
+            + "1. הקש על כפתור REC האדום מתחת לערוץ 1 כדי לבחור אותו להקלטה. פס העוצמה מראה מה המיקרופון שומע.\n"
+            + "2. לחץ על הכפתור העגול הגדול למטה. אם ספירה לאחור פעילה, תישמע קודם תיבה של קליקים.\n"
+            + "3. לחיצה על הריבוע עוצרת. לחיצה על המשולש מנגנת מההתחלה.\n\n"
+            + "הוספת שכבה\n"
+            + "בוחרים ערוץ נוסף ומקליטים שוב. שומעים את מה שכבר הוקלט בזמן הנגינה. כדאי להשתמש באוזניות: דרך הרמקול, "
+            + "הערוצים הקודמים נכנסים בחזרה למיקרופון.\n\n"
+            + "חלון הטייפ\n"
+            + "גרירה מזיזה את הסרט, צביטה מקרבת ומרחיקה, הקשה על הסרגל קופצת למקום. הקשה כפולה על הערוצים מציגה את כל השיר, "
+            + "הקשה כפולה נוספת חוזרת. הקשה על המונה הגדול מחליפה בין דקות לתיבות.\n\n"
+            + "A ו-B\n"
+            + "A ו-B מסמנים קטע בשיר. גוררים את הדגלונים על הסרגל כדי להזיז אותם; לחיצה ארוכה על A או B מוחקת אותם.\n"
+            + "LOOP מנגן את הקטע שוב ושוב. הקלטה בלופ שומרת את הסיבוב האחרון.\n"
+            + "PUNCH מקליט רק בין הסימנים: הטייפ מתחיל לרוץ לפני A, נכנס להקלטה ב-A ויוצא ב-B. המעברים מעומעמים, בלי קליקים.\n"
+            + "אפשר גם ידנית: בזמן ניגון, לחיצה על הכפתור העגול נכנסת להקלטה ולחיצה נוספת יוצאת ממנה.\n\n"
+            + "רצועת הערוץ\n"
+            + "הפיידר קובע עוצמה; הקשה כפולה מחזירה ל-0 dB. HI ו-LO הם בקרות הטון, COMP מאזן בין חלקים חזקים וחלשים, "
+            + "ECHO שולח את הערוץ לאקו, PAN ממקם אותו שמאלה או ימינה. M משתיק ערוץ, S משמיע אותו לבד. "
+            + "הקשה כפולה על כל כפתור מחזירה אותו לאמצע.\n"
+            + "הקשה על שם הערוץ פותחת תפריט משלו: שינוי שם, ייבוא, ניקוי, היפוך, מיזוג או שיתוף כקובץ.\n\n"
+            + "עמוד המאסטר\n"
+            + "ECHO הוא אקו טייפ עם ריוורב ספרינג. TIME הוא המרווח בין החזרות, REPEAT כמה חזרות יש, SPRING כמה ריוורב, "
+            + "LEVEL עוצמת האפקט כולו. SYNC מצמיד את החזרות לטמפו.\n"
+            + "SPEED הוא הווריספיד: משנה גובה וקצב יחד, בחצאי טונים, בניגון וגם בהקלטה. מקליטים במהירות חצי ומנגנים רגיל — "
+            + "והנגינה נשמעת אוקטבה למעלה.\n"
+            + "WEAR מוסיף את הרעידה, הפסגות המעוגלות והגבהים העמומים של קלטת שחוקה.\n"
+            + "LAYER מוסיף הקלטה חדשה למה שכבר בערוץ במקום להחליף אותו.\n\n"
+            + "שיישמע נכון\n"
+            + "כל טלפון משהה מעט את הצליל. סליל מודד את ההשהיה בעצמו, ו\"יישור הקלטה\" בתפריט מכוונן אותה. "
+            + "אם ההקלטות יוצאות מוקדם או מאוחר במעט, כדאי להריץ את הבדיקה פעם אחת.\n\n"
+            + "שמירה ושיתוף\n"
+            + "הכול נשמר תוך כדי עבודה. התפריט מייצא את המיקס המלא (WAV או M4A), כל ערוץ כקובץ נפרד, או את הסשן כולו כקובץ ZIP "
+            + "שאפשר לשמור או להעביר לטלפון אחר.\n\n"
+            + "שום דבר לא יוצא מהטלפון: בלי חשבון, בלי פרסומות ובלי איסוף מידע.";
+
+    public static String text() { return Strings.hebrew ? HE : EN; }
+}

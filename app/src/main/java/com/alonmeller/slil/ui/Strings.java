@@ -1,0 +1,185 @@
+package com.alonmeller.slil.ui;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/** Every sentence the app shows outside the panel itself, in English and Hebrew. */
+public final class Strings {
+    private static final Map<String, String[]> T = new HashMap<>();
+    /** True to answer in Hebrew. */
+    public static volatile boolean hebrew;
+
+    private Strings() {}
+
+    private static void put(String key, String en, String he) { T.put(key, new String[] {en, he}); }
+
+    public static String get(String key) {
+        String[] v = T.get(key);
+        if (v == null) return key;
+        return hebrew ? v[1] : v[0];
+    }
+
+    public static String get(String key, Object... args) { return String.format(get(key), args); }
+
+    static {
+        // Short messages
+        put("monitor_needs_phones", "Monitoring works with headphones only (otherwise it would howl).", "ההאזנה לכניסה פועלת רק עם אוזניות (אחרת ייווצר פידבק).");
+        put("layer_on", "Layer mode: new recordings are added to what is on the track.", "מצב שכבות: הקלטה חדשה מתווספת למה שכבר בערוץ.");
+        put("layer_off", "Replace mode: new recordings replace what is on the track.", "מצב החלפה: הקלטה חדשה מחליפה את מה שבערוץ.");
+        put("marks_cleared", "Marks A and B cleared.", "הסימנים A ו-B נמחקו.");
+        put("marks_set", "Marks A and B set here. Drag them on the ruler.", "הסימנים A ו-B הוצבו כאן. אפשר לגרור אותם על הסרגל.");
+        put("b_after_a", "B must come after A.", "הסימן B חייב לבוא אחרי A.");
+        put("err_arm", "Arm a track first: tap its REC button.", "קודם בוחרים ערוץ להקלטה: הקש על כפתור REC של הערוץ.");
+        put("err_noinput", "No microphone or input is available.", "אין מיקרופון או כניסה זמינה.");
+        put("err_full", "Recording stopped: the phone's storage is almost full.", "ההקלטה נעצרה: האחסון בטלפון כמעט מלא.");
+        put("err_disk", "Recording stopped: could not write to storage.", "ההקלטה נעצרה: הכתיבה לאחסון נכשלה.");
+        put("err_overrun", "The phone could not keep up for a moment; a bit of the take may be missing.", "הטלפון לא עמד בקצב לרגע; ייתכן שחסר קטע קטן מהטייק.");
+        put("err_internal", "Something went wrong while recording.", "משהו השתבש בזמן ההקלטה.");
+        put("err_busy", "Stop the tape first.", "קודם עוצרים את הטייפ.");
+        put("mic_denied", "Without microphone permission the app can play but not record.", "בלי הרשאת מיקרופון אפשר לנגן אבל לא להקליט.");
+        put("speaker_hint", "Tip: use headphones while recording, so the other tracks don't leak into the microphone.", "טיפ: כדאי להקליט עם אוזניות, כדי ששאר הערוצים לא יזלגו למיקרופון.");
+        put("nothing_to_export", "There is nothing recorded yet.", "עדיין לא הוקלט דבר.");
+        put("saved_to", "Saved to %s", "נשמר אל %s");
+        put("failed", "That did not work: %s", "הפעולה נכשלה: %s");
+        put("done", "Done", "בוצע");
+        put("undone", "Undone: %s", "בוטל: %s");
+        put("redone", "Redone: %s", "שוחזר: %s");
+        put("working", "Working…", "עובד…");
+
+        // Buttons
+        put("ok", "OK", "אישור");
+        put("cancel", "Cancel", "ביטול");
+        put("close", "Close", "סגירה");
+        put("delete", "Delete", "מחיקה");
+        put("share", "Share", "שיתוף");
+        put("save", "Save to phone", "שמירה בטלפון");
+
+        // Kinds of undoable actions
+        put("kind_1", "recording", "הקלטה");
+        put("kind_2", "clear track", "ניקוי ערוץ");
+        put("kind_3", "merge", "מיזוג");
+        put("kind_4", "import", "ייבוא");
+        put("kind_5", "reverse", "היפוך");
+        put("kind_6", "erase", "מחיקת קטע");
+
+        // Main menu
+        put("menu_title", "Slil", "סליל");
+        put("menu_sessions", "Sessions…", "סשנים…");
+        put("menu_new", "New session", "סשן חדש");
+        put("menu_import", "Import audio…", "ייבוא אודיו…");
+        put("menu_export", "Export / share…", "ייצוא / שיתוף…");
+        put("menu_merge", "Merge tracks…", "מיזוג ערוצים…");
+        put("menu_align", "Align recording (latency)…", "יישור הקלטה (השהיה)…");
+        put("menu_settings", "Settings…", "הגדרות…");
+        put("menu_help", "Guide", "מדריך");
+        put("menu_about", "About", "אודות");
+
+        // Sessions
+        put("sessions_title", "Sessions", "סשנים");
+        put("session_default", "Session %d", "סשן %d");
+        put("session_name", "Session name", "שם הסשן");
+        put("session_rename", "Rename", "שינוי שם");
+        put("session_duplicate", "Duplicate", "שכפול");
+        put("session_copy", "%s copy", "%s (עותק)");
+        put("session_delete_q", "Delete \"%s\" and all its recordings? This cannot be undone.", "למחוק את \"%s\" ואת כל ההקלטות שבו? אי אפשר לבטל את זה.");
+        put("session_empty", "empty", "ריק");
+        put("session_import_zip", "Open a session file (ZIP)…", "פתיחת קובץ סשן (ZIP)…");
+        put("session_current", "open now", "פתוח כעת");
+
+        // Track menu
+        put("track_title", "Track %d", "ערוץ %d");
+        put("track_rename", "Name…", "שם…");
+        put("track_name", "Track name", "שם הערוץ");
+        put("track_input", "Input channel…", "ערוץ כניסה…");
+        put("track_input_n", "Input %d", "כניסה %d");
+        put("track_import", "Import audio here…", "ייבוא אודיו לכאן…");
+        put("track_clear", "Clear track", "ניקוי הערוץ");
+        put("track_erase", "Erase between A and B", "מחיקה בין A ל-B");
+        put("track_reverse", "Reverse (play backwards)", "היפוך (ניגון לאחור)");
+        put("track_merge", "Merge into this track…", "מיזוג לערוץ הזה…");
+        put("track_share", "Share this track (WAV)", "שיתוף הערוץ (WAV)");
+        put("track_reset", "Reset strip", "איפוס הכפתורים");
+        put("track_empty", "This track is empty.", "הערוץ ריק.");
+        put("need_marks", "Set marks A and B first.", "קודם מציבים את הסימנים A ו-B.");
+
+        // Merge
+        put("merge_title", "Merge tracks", "מיזוג ערוצים");
+        put("merge_pick", "Which tracks to mix together?", "אילו ערוצים למזג?");
+        put("merge_dest", "Onto which track?", "לאיזה ערוץ?");
+        put("merge_echo", "Include the echo", "כולל האקו");
+        put("merge_note", "The chosen tracks are mixed with their tone, compressor and fader settings onto one track; the others are emptied. You can undo it.",
+                "הערוצים שנבחרו מתמזגים לערוץ אחד עם הגדרות הטון, הקומפרסור והפיידר שלהם, והאחרים מתרוקנים. אפשר לבטל.");
+        put("merge_need", "Choose at least one track that has audio.", "יש לבחור לפחות ערוץ אחד שיש בו אודיו.");
+
+        // Import
+        put("import_title", "Import audio", "ייבוא אודיו");
+        put("import_to", "To which track?", "לאיזה ערוץ?");
+        put("import_stereo", "Stereo: tracks %d and %d", "סטריאו: ערוצים %d ו-%d");
+        put("import_at", "Where on the tape?", "לאיזה מקום בטייפ?");
+        put("import_at_start", "At the start", "בתחילת הטייפ");
+        put("import_at_head", "At the current position", "במיקום הנוכחי");
+        put("import_reading", "Reading the file…", "קורא את הקובץ…");
+        put("import_bad", "This file could not be read as audio.", "לא ניתן לקרוא את הקובץ כאודיו.");
+        put("import_replace_note", "Audio already on the track in that stretch is replaced. You can undo it.", "אודיו שכבר קיים בערוץ בקטע הזה יוחלף. אפשר לבטל.");
+
+        // Export
+        put("export_title", "Export / share", "ייצוא / שיתוף");
+        put("export_mix_wav", "Full mix – WAV (24-bit)", "מיקס מלא – WAV (24 ביט)");
+        put("export_mix_wav16", "Full mix – WAV (16-bit)", "מיקס מלא – WAV (16 ביט)");
+        put("export_mix_m4a", "Full mix – M4A (small file)", "מיקס מלא – M4A (קובץ קטן)");
+        put("export_stems", "Each track as its own WAV", "כל ערוץ כקובץ WAV נפרד");
+        put("export_session", "Whole session (ZIP)", "הסשן כולו (ZIP)");
+        put("export_rendering", "Rendering…", "מעבד…");
+        put("export_what", "What to do with it?", "מה לעשות עם הקובץ?");
+
+        // Alignment
+        put("align_title", "Align recording", "יישור הקלטה");
+        put("align_text",
+                "Every phone delays sound a little on the way out and on the way in. Slil compensates automatically, and this test fine-tunes it for the way you are connected now (%s).\n\nPut the phone on a table in a quiet room, WITHOUT headphones, with the volume up. You will hear a few short bursts of noise.\n\nCurrent correction: %s ms",
+                "כל טלפון משהה מעט את הצליל ביציאה ובכניסה. סליל מפצה על כך אוטומטית, והבדיקה הזו מכווננת את הפיצוי לחיבור הנוכחי (%s).\n\nהנח את הטלפון על שולחן בחדר שקט, בלי אוזניות, עם ווליום גבוה. יישמעו כמה פרצי רעש קצרים.\n\nתיקון נוכחי: %s אלפיות שנייה");
+        put("align_start", "Run the test", "הרצת הבדיקה");
+        put("align_reset", "Reset to 0", "איפוס ל-0");
+        put("align_ok", "Aligned: correction is now %s ms.", "בוצע יישור: התיקון כעת %s אלפיות שנייה.");
+        put("align_fail", "Could not hear the test sound clearly. Raise the volume, unplug headphones and try again in a quiet room.", "לא הצלחתי לשמוע את צליל הבדיקה בבירור. הגבר ווליום, נתק אוזניות ונסה שוב בחדר שקט.");
+        put("align_need_mic", "The test needs the microphone.", "הבדיקה צריכה את המיקרופון.");
+        put("align_manual", "Adjust by hand (ms)", "כיוון ידני (אלפיות שנייה)");
+        put("route_speaker", "phone speaker", "רמקול הטלפון");
+        put("route_wired", "wired headphones", "אוזניות חוט");
+        put("route_usb", "USB audio", "ממשק USB");
+        put("route_bt", "Bluetooth", "בלוטות'");
+
+        // Input menu
+        put("input_title", "Input", "כניסה");
+        put("input_auto", "Automatic", "אוטומטי");
+        put("input_builtin", "Phone microphone", "מיקרופון הטלפון");
+        put("input_wired", "Headset microphone", "מיקרופון אוזניות");
+        put("input_usb", "USB audio", "ממשק USB");
+        put("input_bt", "Bluetooth microphone", "מיקרופון בלוטות'");
+        put("input_other", "Other input", "כניסה אחרת");
+        put("input_raw", "Raw microphone signal (no phone processing)", "אות מיקרופון גולמי (בלי עיבוד של הטלפון)");
+
+        // Settings
+        put("settings_title", "Settings", "הגדרות");
+        put("set_language", "Language", "שפה");
+        put("set_lang_auto", "Same as the phone", "כמו הטלפון");
+        put("set_theme", "Appearance", "מראה");
+        put("set_theme_auto", "Same as the phone", "כמו הטלפון");
+        put("set_theme_light", "Light", "בהיר");
+        put("set_theme_dark", "Dark", "כהה");
+        put("set_awake", "Keep the screen on while the app is open", "להשאיר את המסך דלוק כשהאפליקציה פתוחה");
+        put("set_haptics", "Vibrate lightly on buttons", "רטט קל בלחיצה על כפתורים");
+
+        // Tempo
+        put("tempo_title", "Tempo (BPM)", "טמפו (BPM)");
+
+        // Notification
+        put("notif_channel", "Recording and playback", "הקלטה וניגון");
+        put("notif_recording", "Recording", "מקליט");
+        put("notif_playing", "Playing", "מנגן");
+        put("notif_stop", "Stop", "עצירה");
+
+        // About
+        put("about_text", "Slil %s\nA 4-track tape recorder.\n\nEverything stays on your phone: no account, no ads, no data collected.",
+                "סליל %s\nמקליט 4 ערוצים בסגנון טייפ.\n\nהכול נשאר בטלפון שלך: בלי חשבון, בלי פרסומות ובלי איסוף מידע.");
+    }
+}
