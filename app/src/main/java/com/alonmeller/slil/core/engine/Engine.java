@@ -621,7 +621,7 @@ public final class Engine implements RecWriter.Events {
 
     /** Reads what track {@code t} plays over the next {@code k} frames. False when that is silence. */
     private boolean readTape(int t, int k, float[] dst) {
-        return TapeRead.read(io, session.tracks[t].tape, tapePos, speedNow, k, dst, src);
+        return TapeRead.read(io, session.tracks[t].tape, st.tracks[t].fades, tapePos, speedNow, k, dst, src);
     }
 
     /** Sends the input frames that belong to the open take to the writer, each with its tape position. */

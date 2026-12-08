@@ -458,6 +458,10 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         }));
         add(items, acts, Strings.get("region_fade_in"), () -> askFade(track, from, to, true));
         add(items, acts, Strings.get("region_fade_out"), () -> askFade(track, from, to, false));
+        if (com.alonmeller.slil.core.model.Fades.inLen(session.state.tracks[track].fades, from, to) > 0
+                || com.alonmeller.slil.core.model.Fades.outLen(session.state.tracks[track].fades, from, to) > 0) {
+            add(items, acts, Strings.get("region_fade_clear"), () -> regionFade(track, from, to, 0, 0));
+        }
         add(items, acts, Strings.get("region_gain"), () -> askGain(track, from, to));
         add(items, acts, Strings.get("region_normalize"), () -> fx(track, from, to, RegionFx.normalize()));
         add(items, acts, Strings.get("region_reverse"), () ->
@@ -493,6 +497,32 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         Dialogs.menu(this, title, note, items, i -> acts.get(i).run());
     }
 
+    @Override public void regionFade(int track, long from, long to, long inLen, long outLen) {
+        // Nothing is written to the tape, so this can happen while the tape rolls.
+        Ops.setFade(engine, track, from, to, inLen, outLen);
+        saveSoon();
+        panel.invalidate();
+    }
+
+    @Override public void regionTrim(int track, long from, long to, long newFrom, long newTo) {
+        runJob(null, pg -> {
+            Ops.trimRegion(engine, track, from, to, newFrom, newTo, pg);
+            main.post(() -> panel.select(track, newFrom, newTo));
+        });
+    }
+
+    @Override public void regionMove(int track, long from, long to, long newStart) {
+        runJob(null, pg -> {
+            Ops.moveRegion(engine, track, from, to, newStart, pg);
+            main.post(() -> panel.select(track, newStart, newStart + (to - from)));
+        });
+    }
+
+    @Override public void regionRepeat(int track, long from, long to, int copies) {
+        runJob(copies > 2 ? Strings.get("working") : null, pg ->
+                Ops.repeatRegion(engine, track, from, to, copies, pg));
+    }
+
     /** Runs an effect over one region and keeps the shown region in step. */
     private void fx(int track, long from, long to, RegionFx effect) {
         runJob(Strings.get("working"), pg -> Ops.applyFx(engine, track, from, to, effect, pg));
@@ -504,12 +534,16 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         List<String> items = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
         long region = to - from;
+        long other = in
+                ? com.alonmeller.slil.core.model.Fades.outLen(session.state.tracks[track].fades, from, to)
+                : com.alonmeller.slil.core.model.Fades.inLen(session.state.tracks[track].fades, from, to);
         for (double sec : FADE_SECONDS) {
             final long n = (long) (sec * Const.SR);
             if (n > region) break;
-            add(items, acts, secs(sec), () -> fx(track, from, to, in ? RegionFx.fadeIn(n) : RegionFx.fadeOut(n)));
+            add(items, acts, secs(sec), () -> regionFade(track, from, to, in ? n : other, in ? other : n));
         }
-        add(items, acts, Strings.get("fade_whole"), () -> fx(track, from, to, in ? RegionFx.fadeIn(region) : RegionFx.fadeOut(region)));
+        final long half = region / 2;
+        add(items, acts, Strings.get("fade_whole"), () -> regionFade(track, from, to, in ? half : other, in ? other : half));
         Dialogs.menu(this, Strings.get(in ? "region_fade_in" : "region_fade_out").replace("\u2026", ""),
                 Strings.get("fade_len_title"), items, i -> acts.get(i).run());
     }

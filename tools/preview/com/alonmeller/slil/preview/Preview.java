@@ -47,6 +47,8 @@ public final class Preview {
         Panel p = new Panel(e, new NoHost());
         p.inputName = "PHONE MIC";
         p.select(1, (long) (3.5 * SR), 10 * SR);
+        st.tracks[1].fades = com.alonmeller.slil.core.model.Fades.set(
+                st.tracks[1].fades, (long) (3.5 * SR), 10 * SR, (long) (1.2 * SR), (long) (1.6 * SR));
         shot(p, out, "phone-tracks", 1080, 2130, 3f);
         p.tab = 1;
         shot(p, out, "phone-master", 1080, 2130, 3f);
@@ -119,6 +121,10 @@ public final class Preview {
         @Override public void editTempo() { }
         @Override public void openEdit(int track) { }
         @Override public void openRegion(int track, long frame) { }
+        @Override public void regionFade(int t, long a, long b, long i, long o) { }
+        @Override public void regionTrim(int t, long a, long b, long f, long e) { }
+        @Override public void regionMove(int t, long a, long b, long s) { }
+        @Override public void regionRepeat(int t, long a, long b, int c) { }
         @Override public void toast(String key) { }
         @Override public void haptic() { }
     }

@@ -104,6 +104,18 @@ public final class Rig implements Engine.Listener {
         return d;
     }
 
+    /** The finished stereo mix, left channel, as the export would write it. */
+    public float[] renderMix() throws IOException {
+        final java.util.List<float[]> out = new java.util.ArrayList<>();
+        com.alonmeller.slil.core.engine.Ops.renderMix(s, (l, r, n) -> out.add(java.util.Arrays.copyOf(l, n)), null);
+        int total = 0;
+        for (float[] b : out) total += b.length;
+        float[] all = new float[total];
+        int at = 0;
+        for (float[] b : out) { System.arraycopy(b, 0, all, at, b.length); at += b.length; }
+        return all;
+    }
+
     public void close() {
         e.shutdown();
         if (s != null) s.close();

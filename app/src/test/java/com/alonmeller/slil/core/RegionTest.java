@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.alonmeller.slil.core.engine.Ops;
 import com.alonmeller.slil.core.engine.RegionFx;
+import com.alonmeller.slil.core.model.Fades;
 import com.alonmeller.slil.core.model.Regions;
 
 import org.junit.After;
@@ -206,6 +207,122 @@ public class RegionTest {
         assertEquals(6 * SR, rig.read(1).length);
         float[] got = rig.read(0);
         for (int i = 2 * SR + 300; i < 4 * SR; i++) assertEquals(a[i + 2 * SR], got[i], 0);
+    }
+
+    @Test public void aFadeShapesPlaybackWithoutTouchingTheTape() throws Exception {
+        float[] a = Rig.sine(4 * SR, 300, 0.5);
+        rig.fill(0, a);
+        Ops.splitAt(rig.e, 0, 2 * SR);
+        Ops.setFade(rig.e, 0, 0, 2 * SR, SR, 0);
+        // The tape itself is untouched ...
+        assertTrue(Rig.maxDiff(a, rig.read(0), 0, a.length) == 0);
+        // ... but what comes out of it is shaped.
+        long[] f = rig.s.state.tracks[0].fades;
+        assertEquals(0f, Fades.gainAt(f, 0), 1e-6);
+        assertEquals(0.5f, Fades.gainAt(f, SR / 2), 0.02);
+        assertEquals(1f, Fades.gainAt(f, SR), 1e-6);
+        assertEquals("past the fade nothing is touched", 1f, Fades.gainAt(f, 3 * SR), 0);
+
+        float[] out = rig.renderMix();
+        assertTrue("silent at the very start", Math.abs(out[0]) < 1e-4);
+        double half = Rig.tone(out, SR / 2 - 2000, SR / 2 + 2000, 300);
+        double full = Rig.tone(out, 3 * SR, 3 * SR + 8000, 300);
+        assertEquals(0.5, half / full, 0.08);
+
+        // Dragging the handle again only replaces the shape.
+        Ops.setFade(rig.e, 0, 0, 2 * SR, SR / 2, 0);
+        assertEquals(SR / 2, Fades.inLen(rig.s.state.tracks[0].fades, 0, 2 * SR));
+        Ops.setFade(rig.e, 0, 0, 2 * SR, 0, 0);
+        assertEquals(0, rig.s.state.tracks[0].fades.length);
+        assertTrue(rig.e.undo());
+        assertEquals(SR / 2, Fades.inLen(rig.s.state.tracks[0].fades, 0, 2 * SR));
+    }
+
+    @Test public void twoFadesShareARegionTooShortForBoth() throws Exception {
+        rig.fill(0, Rig.sine(2 * SR, 300, 0.4));
+        Ops.setFade(rig.e, 0, 0, 2 * SR, 2 * SR, 2 * SR);
+        long[] f = rig.s.state.tracks[0].fades;
+        assertEquals(SR, Fades.inLen(f, 0, 2 * SR));
+        assertEquals(SR, Fades.outLen(f, 0, 2 * SR));
+        // Silent at both ends, full where they meet.
+        assertEquals(0f, Fades.gainAt(f, 0), 1e-6);
+        assertEquals(1f, Fades.gainAt(f, SR), 1e-3);
+        assertEquals(0f, Fades.gainAt(f, 2 * SR - 1), 1e-4);
+    }
+
+    @Test public void trimmingShortensARegionAndSilencesWhatItGivesUp() throws Exception {
+        float[] a = Rig.signal(6 * SR);
+        rig.fill(0, a);
+        Ops.splitAt(rig.e, 0, 2 * SR);
+        Ops.splitAt(rig.e, 0, 4 * SR);
+
+        Ops.trimRegion(rig.e, 0, 2 * SR, 4 * SR, (long) (2.5 * SR), (long) (3.5 * SR), null);
+        float[] got = rig.read(0);
+        assertEquals("the track keeps its length", 6 * SR, got.length);
+        assertTrue("the start it gave up is gone", Rig.rms(got, 2 * SR + 300, (int) (2.5 * SR) - 300) == 0);
+        assertTrue("the end it gave up is gone", Rig.rms(got, (int) (3.5 * SR) + 300, 4 * SR - 300) == 0);
+        assertTrue("what it kept is untouched", Rig.maxDiff(a, got, (int) (2.5 * SR), (int) (3.5 * SR)) == 0);
+        assertTrue("its neighbours are untouched", Rig.maxDiff(a, got, 0, 2 * SR - 300) == 0);
+        assertTrue(Rig.maxDiff(a, got, 4 * SR + 300, 6 * SR) == 0);
+        long[] r = Ops.regionAt(rig.s, 0, 3 * SR);
+        assertEquals((long) (2.5 * SR), r[0]);
+        assertEquals((long) (3.5 * SR), r[1]);
+        assertTrue(rig.e.undo());
+        assertTrue(Rig.maxDiff(a, rig.read(0), 0, a.length) == 0);
+
+        // Growing a region only moves the boundary; no audio changes.
+        Ops.trimRegion(rig.e, 0, 2 * SR, 4 * SR, SR, 5 * SR, null);
+        assertTrue(Rig.maxDiff(a, rig.read(0), 0, a.length) == 0);
+        r = Ops.regionAt(rig.s, 0, 3 * SR);
+        assertEquals(SR, r[0]);
+        assertEquals(5 * SR, r[1]);
+    }
+
+    @Test public void movingARegionLeavesSilenceBehindIt() throws Exception {
+        float[] a = Rig.sine(6 * SR, 440, 0.5);
+        rig.fill(0, a);
+        Ops.splitAt(rig.e, 0, SR);
+        Ops.splitAt(rig.e, 0, 2 * SR);
+        Ops.moveRegion(rig.e, 0, SR, 2 * SR, 4 * SR, null);
+        float[] got = rig.read(0);
+        assertEquals(6 * SR, got.length);
+        assertTrue("where it was is silent", Rig.rms(got, SR + 300, 2 * SR - 300) == 0);
+        assertEquals("and it is where it was put", 0.5, Rig.tone(got, 4 * SR + 2000, 5 * SR - 2000, 440), 0.02);
+        for (int i = 4 * SR - 400; i < 4 * SR + 400; i++) {
+            assertTrue("jump at " + i, Math.abs(got[i] - got[i - 1]) < 0.12);
+        }
+        long[] r = Ops.regionAt(rig.s, 0, (long) (4.5 * SR));
+        assertEquals(4 * SR, r[0]);
+        assertEquals(5 * SR, r[1]);
+        assertTrue(rig.e.undo());
+        assertTrue(Rig.maxDiff(a, rig.read(0), 0, a.length) == 0);
+    }
+
+    @Test public void aRegionCanBeRepeatedEndToEnd() throws Exception {
+        float[] a = new float[2 * SR];
+        System.arraycopy(Rig.sine(SR, 440, 0.5), 0, a, 0, SR);
+        rig.fill(0, a);
+        Ops.splitAt(rig.e, 0, SR);
+        Ops.repeatRegion(rig.e, 0, 0, SR, 3, null);
+        float[] got = rig.read(0);
+        assertEquals(4 * SR, got.length);
+        for (int c = 0; c < 4; c++) {
+            assertEquals("copy " + c, 0.5, Rig.tone(got, c * SR + 3000, (c + 1) * SR - 3000, 440), 0.02);
+        }
+        assertEquals(4, Regions.count(rig.s.state.tracks[0].splits, 4 * SR));
+        assertTrue(rig.e.undo());
+        assertEquals(2 * SR, rig.read(0).length);
+    }
+
+    @Test public void fadesFollowTheirAudioThroughAnEdit() throws Exception {
+        rig.fill(0, Rig.sine(6 * SR, 300, 0.4));
+        Ops.splitAt(rig.e, 0, 2 * SR);
+        Ops.setFade(rig.e, 0, 2 * SR, 6 * SR, SR, 0);
+        assertEquals(SR, Fades.inLen(rig.s.state.tracks[0].fades, 2 * SR, 6 * SR));
+        Ops.cutRange(rig.e, new int[] {0}, 0, SR, null);
+        assertEquals("the fade moved with its region", SR, Fades.inLen(rig.s.state.tracks[0].fades, SR, 5 * SR));
+        assertTrue(rig.e.undo());
+        assertEquals(SR, Fades.inLen(rig.s.state.tracks[0].fades, 2 * SR, 6 * SR));
     }
 
     @Test public void recordingLeavesTheTakeAsItsOwnRegion() throws Exception {

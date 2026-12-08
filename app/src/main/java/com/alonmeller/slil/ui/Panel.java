@@ -31,6 +31,14 @@ public final class Panel extends Ui {
         void openEdit(int track);
         /** Open the menu for the region of {@code track} at {@code frame}. */
         void openRegion(int track, long frame);
+        /** A fade handle was dragged: shape the region's start and end. */
+        void regionFade(int track, long from, long to, long inLen, long outLen);
+        /** An edge was dragged: the region now runs from {@code newFrom} to {@code newTo}. */
+        void regionTrim(int track, long from, long to, long newFrom, long newTo);
+        /** The region was dragged somewhere else on its own track. */
+        void regionMove(int track, long from, long to, long newStart);
+        /** The repeat handle was dragged: lay this many copies after it. */
+        void regionRepeat(int track, long from, long to, int copies);
         /** Shows a short message; {@code key} is a {@link Strings} key. */
         void toast(String key);
         void haptic();

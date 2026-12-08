@@ -6,6 +6,7 @@ import com.alonmeller.slil.core.io.TapeIo;
 import com.alonmeller.slil.core.io.WavReader;
 import com.alonmeller.slil.core.io.WavWriter;
 import com.alonmeller.slil.core.model.Laws;
+import com.alonmeller.slil.core.model.Fades;
 import com.alonmeller.slil.core.model.Regions;
 import com.alonmeller.slil.core.model.Session;
 import com.alonmeller.slil.core.model.SessionState;
@@ -131,6 +132,7 @@ public final class Ops {
         int[] used = new int[tracks.length];
         File[] fresh = new File[tracks.length];
         long[][] newSplits = new long[tracks.length][];
+        long[][] newFades = new long[tracks.length][];
         int count = 0;
         TapeFile ex = extra == null ? null : TapeFile.open(extra);
         try {
@@ -244,15 +246,19 @@ public final class Ops {
                     if (firstFrom > 0) fadeEdge(io, dst, 0, outLen, true);
                     if (lastTo >= 0 && lastTo < len) fadeEdge(io, dst, outLen, outLen, false);
                 }
-                newSplits[count] = Regions.remap(s.state.tracks[t].splits, len,
-                        java.util.Arrays.copyOf(moved, nMoved), outLen);
+                long[][] map = java.util.Arrays.copyOf(moved, nMoved);
+                newSplits[count] = Regions.remap(s.state.tracks[t].splits, len, map, outLen);
+                newFades[count] = Fades.remap(s.state.tracks[t].fades, map, outLen);
                 fresh[count] = f;
                 used[count] = t;
                 count++;
             }
             if (count == 0) return;
             replace(e, kind, java.util.Arrays.copyOf(used, count), java.util.Arrays.copyOf(fresh, count), before);
-            for (int i = 0; i < count; i++) s.state.tracks[used[i]].splits = newSplits[i];
+            for (int i = 0; i < count; i++) {
+                s.state.tracks[used[i]].splits = newSplits[i];
+                s.state.tracks[used[i]].fades = newFades[i];
+            }
         } catch (IOException | RuntimeException ex2) {
             for (int i = 0; i < count; i++) if (fresh[i] != null) fresh[i].delete();
             throw ex2;
@@ -489,6 +495,7 @@ public final class Ops {
             for (long done = 0; done < n; ) {
                 int c = (int) Math.min(BLOCK, n - done);
                 io.read(s.tracks[track].tape, from + done, buf, 0, c);
+                Fades.apply(s.state.tracks[track].fades, buf, c, from + done, 1.0);
                 for (int i = 0; i < c; i++) {
                     long k = done + i;
                     if (edge > 1) {
@@ -560,6 +567,189 @@ public final class Ops {
             replace(e, UndoStack.PASTE, new int[] {track}, new File[] {f}, before);
         } finally {
             e.endExclusive();
+        }
+    }
+
+    /**
+     * Sets a region's fades. Nothing is written to the tape: the shape is kept
+     * beside it, so a fade handle can be dragged back and forth freely.
+     */
+    public static void setFade(Engine e, int track, long from, long to, long inLen, long outLen) {
+        Session s = e.session();
+        if (s == null) return;
+        String before = s.state.toJson();
+        long[] next = Fades.set(s.state.tracks[track].fades, from, to, inLen, outLen);
+        if (java.util.Arrays.equals(next, s.state.tracks[track].fades)) return;
+        s.state.tracks[track].fades = next;
+        e.undoStack().push(new UndoStack.FileAction(UndoStack.FADE, new int[0], new File[0], before));
+        s.markDirty();
+    }
+
+    /**
+     * Shortens or lengthens a region by moving its edges. Audio the region
+     * gives up is silenced, so it leaves the song; audio it takes back comes
+     * from the neighbour it borders.
+     */
+    public static void trimRegion(Engine e, int track, long from, long to, long newFrom, long newTo, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            Session s = e.session();
+            long len = s.tracks[track].frames();
+            newFrom = Math.max(0, Math.min(newFrom, len));
+            newTo = Math.max(newFrom + Regions.MIN, Math.min(newTo, len));
+            if (newFrom == from && newTo == to) return;
+            String before = s.state.toJson();
+            File f = e.undoStack().newFile(".new");
+            Files.copy(s.trackFile(track).toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try (TapeFile dst = TapeFile.open(f)) {
+                if (newFrom > from) silence(dst, from, newFrom, pg);
+                if (newTo < to) silence(dst, newTo, to, pg);
+            } catch (IOException | RuntimeException ex) {
+                f.delete();
+                throw ex;
+            }
+            long[] sp = s.state.tracks[track].splits;
+            if (from > 0) sp = Regions.remove(sp, len, from);
+            if (to < len) sp = Regions.remove(sp, len, to);
+            sp = Regions.add(sp, len, newFrom);
+            sp = Regions.add(sp, len, newTo);
+            long[] fd = Fades.set(Fades.without(s.state.tracks[track].fades, from, to), newFrom, newTo,
+                    Math.min(Fades.inLen(s.state.tracks[track].fades, from, to), newTo - newFrom),
+                    Math.min(Fades.outLen(s.state.tracks[track].fades, from, to), newTo - newFrom));
+            replace(e, UndoStack.TRIM, new int[] {track}, new File[] {f}, before);
+            s.state.tracks[track].splits = sp;
+            s.state.tracks[track].fades = fd;
+        } finally {
+            e.endExclusive();
+        }
+    }
+
+    /** Lifts a region out and lays it down somewhere else, leaving silence behind. */
+    public static void moveRegion(Engine e, int track, long from, long to, long newStart, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            Session s = e.session();
+            long len = s.tracks[track].frames();
+            long n = to - from;
+            newStart = Math.max(0, Math.min(newStart, Const.MAX_TAPE_FRAMES - n));
+            if (newStart == from || n <= 0) return;
+            String before = s.state.toJson();
+            File clip = e.undoStack().newFile(".clip");
+            copyRegion(s, track, from, to, clip);
+            File f = e.undoStack().newFile(".new");
+            Files.copy(s.trackFile(track).toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try (TapeFile dst = TapeFile.open(f); TapeFile src = TapeFile.open(clip)) {
+                silence(dst, from, to, pg);
+                layOver(dst, src, newStart, 0, src.frames(), pg);
+            } catch (IOException | RuntimeException ex) {
+                f.delete();
+                clip.delete();
+                throw ex;
+            }
+            clip.delete();
+            long newLen = Math.max(len, newStart + n);
+            long[] sp = s.state.tracks[track].splits;
+            sp = Regions.add(Regions.add(sp, newLen, newStart), newLen, newStart + n);
+            long[] fd = Fades.moved(s.state.tracks[track].fades, from, to, newStart);
+            replace(e, UndoStack.MOVE, new int[] {track}, new File[] {f}, before);
+            s.state.tracks[track].splits = sp;
+            s.state.tracks[track].fades = fd;
+            afterEdit(e, newStart, true);
+        } finally {
+            e.endExclusive();
+        }
+    }
+
+    /** Lays copies of a region end to end after it, over whatever is there. */
+    public static void repeatRegion(Engine e, int track, long from, long to, int copies, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            Session s = e.session();
+            long n = to - from;
+            if (n <= 0 || copies <= 0) return;
+            String before = s.state.toJson();
+            File clip = e.undoStack().newFile(".clip");
+            copyRegion(s, track, from, to, clip);
+            File f = e.undoStack().newFile(".new");
+            Files.copy(s.trackFile(track).toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            long end = to;
+            try (TapeFile dst = TapeFile.open(f); TapeFile src = TapeFile.open(clip)) {
+                for (int c = 0; c < copies; c++) {
+                    long at = to + (long) c * n;
+                    if (at + n > Const.MAX_TAPE_FRAMES) break;
+                    layOver(dst, src, at, 0, src.frames(), pg);
+                    end = at + n;
+                }
+            } catch (IOException | RuntimeException ex) {
+                f.delete();
+                clip.delete();
+                throw ex;
+            }
+            clip.delete();
+            long newLen = Math.max(s.tracks[track].frames(), end);
+            long[] sp = s.state.tracks[track].splits;
+            long[] fd = s.state.tracks[track].fades;
+            long inLen = Fades.inLen(fd, from, to), outLen = Fades.outLen(fd, from, to);
+            for (int c = 0; c < copies; c++) {
+                long at = to + (long) c * n;
+                if (at + n > newLen) break;
+                sp = Regions.add(Regions.add(sp, newLen, at), newLen, at + n);
+                fd = Fades.set(fd, at, at + n, inLen, outLen);
+            }
+            replace(e, UndoStack.REPEAT, new int[] {track}, new File[] {f}, before);
+            s.state.tracks[track].splits = sp;
+            s.state.tracks[track].fades = fd;
+        } finally {
+            e.endExclusive();
+        }
+    }
+
+    /** Silences a stretch of an open tape, easing in and out so it does not click. */
+    private static void silence(TapeFile dst, long from, long to, Progress pg) throws IOException {
+        TapeIo io = new TapeIo(BLOCK);
+        float[] buf = new float[BLOCK];
+        long n = to - from;
+        int edge = (int) Math.min(RegionFx.EDGE, n / 2);
+        for (long p = from; p < to; ) {
+            if (pg != null && pg.cancelled()) throw new Cancelled();
+            int c = (int) Math.min(BLOCK, to - p);
+            io.read(dst, p, buf, 0, c);
+            for (int i = 0; i < c; i++) {
+                long k = p - from + i;
+                float w = 0f;
+                if (edge > 1) {
+                    if (k < edge) w = 1f - Fades.curve((k + 1) / (double) (edge + 1));
+                    else if (k >= n - edge) w = 1f - Fades.curve((n - k) / (double) (edge + 1));
+                }
+                buf[i] *= w;
+            }
+            io.write(dst, p, buf, 0, c);
+            p += c;
+        }
+    }
+
+    /** Writes a clip over an open tape, easing it in and out at both ends. */
+    private static void layOver(TapeFile dst, TapeFile src, long at, long from, long to, Progress pg) throws IOException {
+        TapeIo io = new TapeIo(BLOCK);
+        float[] buf = new float[BLOCK], old = new float[BLOCK];
+        long n = Math.min(to - from, Const.MAX_TAPE_FRAMES - at);
+        int edge = (int) Math.min(RegionFx.EDGE, n / 2);
+        for (long done = 0; done < n; ) {
+            if (pg != null && pg.cancelled()) throw new Cancelled();
+            int c = (int) Math.min(BLOCK, n - done);
+            io.read(src, from + done, buf, 0, c);
+            io.read(dst, at + done, old, 0, c);
+            for (int i = 0; i < c; i++) {
+                long k = done + i;
+                float w = 1f;
+                if (edge > 1) {
+                    if (k < edge) w = Fades.curve((k + 1) / (double) (edge + 1));
+                    else if (k >= n - edge) w = Fades.curve((n - k) / (double) (edge + 1));
+                }
+                buf[i] = old[i] + (buf[i] - old[i]) * w;
+            }
+            io.write(dst, at + done, buf, 0, c);
+            done += c;
         }
     }
 
@@ -677,6 +867,7 @@ public final class Ops {
                         in[t] = null;
                         if (sources[t] && p < s.tracks[t].frames()) {
                             io.read(s.tracks[t].tape, p, bufs[t], 0, n);
+                            Fades.apply(st.tracks[t].fades, bufs[t], n, p, 1.0);
                             in[t] = bufs[t];
                         }
                     }
@@ -801,7 +992,7 @@ public final class Ops {
             if (pg != null && pg.cancelled()) throw new Cancelled();
             int n = (int) Math.min(BLOCK, maxOut - rendered);
             for (int t = 0; t < Const.TRACKS; t++) {
-                in[t] = TapeRead.read(io, s.tracks[t].tape, pos, speed, n, bufs[t], scratch) ? bufs[t] : null;
+                in[t] = TapeRead.read(io, s.tracks[t].tape, st.tracks[t].fades, pos, speed, n, bufs[t], scratch) ? bufs[t] : null;
             }
             mx.render(st, in, null, n, l, r);
             mx.finish(l, r, n);
@@ -849,6 +1040,7 @@ public final class Ops {
                 if (pg != null && pg.cancelled()) throw new Cancelled();
                 int n = (int) Math.min(BLOCK, song - p);
                 io.read(tape, p, buf, 0, n);
+                Fades.apply(s.state.tracks[t].fades, buf, n, p, 1.0);
                 w.write(buf, null, 0, n);
                 p += n;
                 if (pg != null) pg.update(p / (float) song);

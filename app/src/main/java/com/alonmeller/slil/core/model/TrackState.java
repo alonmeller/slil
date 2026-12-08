@@ -23,6 +23,8 @@ public final class TrackState {
     public volatile int input;
     /** Where the track is cut into regions, in frames. */
     public volatile long[] splits = new long[0];
+    /** The fades on this track, as threes of start, length and direction. */
+    public volatile long[] fades = new long[0];
 
     /** Back to a neutral strip; the name, the arm switch and the input stay. */
     public void resetStrip() {
@@ -37,6 +39,9 @@ public final class TrackState {
         List<Object> sp = new ArrayList<>();
         for (long v : splits) sp.add((double) v);
         m.put("splits", sp);
+        List<Object> fd = new ArrayList<>();
+        for (long v : fades) fd.add((double) v);
+        m.put("fades", fd);
         return m;
     }
 
@@ -64,6 +69,16 @@ public final class TrackState {
         } else {
             splits = new long[0];
         }
+        fades = longs(m.get("fades"));
+    }
+
+    private static long[] longs(Object o) {
+        if (!(o instanceof List)) return new long[0];
+        List<?> l = (List<?>) o;
+        long[] a = new long[l.size()];
+        int n = 0;
+        for (Object v : l) if (v instanceof Number) a[n++] = (long) ((Number) v).doubleValue();
+        return java.util.Arrays.copyOf(a, n - n % 3);
     }
 
     static float clamp(float v, float lo, float hi) { return v != v ? lo : Math.max(lo, Math.min(hi, v)); }

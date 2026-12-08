@@ -3,71 +3,56 @@ package com.alonmeller.slil.ui;
 import com.alonmeller.slil.core.Const;
 import com.alonmeller.slil.core.engine.Engine;
 import com.alonmeller.slil.core.io.PeakData;
+import com.alonmeller.slil.core.model.Fades;
 import com.alonmeller.slil.core.model.Regions;
 import com.alonmeller.slil.core.model.Session;
 import com.alonmeller.slil.core.model.SessionState;
 
 /**
- * The tape window: a ruler with the two marks, and the four tracks as
- * waveforms. The playback head stays put and the tape slides under it.
- * Drag to move the tape, pinch to zoom, drag a mark to move it, tap the ruler
- * to jump there, tap the tracks twice to see the whole song.
+ * The tape window: a ruler with the two marks, and the four tracks as regions
+ * you can work on with your fingers. The playback head stays put and the tape
+ * slides under it.
+ *
+ * On a track: a tap picks a region out, two taps open its menu, and holding
+ * still takes hold of it so it can be dragged somewhere else. The region that
+ * is picked out grows handles — the top corners draw its fades, the bottom
+ * right corner repeats it, and the edges shorten or lengthen it.
  */
 public class Timeline extends Widget {
     public static final double ZOOM_MIN = 24, ZOOM_MAX = 400000;
 
     private final Panel p;
-    private static final int IDLE = 0, SCRUB = 1, MARK_A = 2, MARK_B = 3, PINCH = 4, DEAD = 5;
-    /** How long a finger must rest on the tape to open the editing menu. */
-    private static final double HOLD = 0.5;
+
+    private static final int IDLE = 0, SCRUB = 1, MARK_A = 2, MARK_B = 3, PINCH = 4, DEAD = 5,
+            FADE_IN = 6, FADE_OUT = 7, TRIM_L = 8, TRIM_R = 9, REPEAT = 10, MOVE = 11;
+    /** How long a finger must rest on a region before it can be dragged away. */
+    private static final double HOLD = 0.45;
+
     private int mode;
     private int p1 = -1, p2 = -1;
-    private float p1x, p2x, startX, travel, grabOff;
+    private float p1x, p2x, startX, travel, grabOff, downY;
     private double startPos, pinchZoom, lastTap = -10, zoomBeforeFit = -1, downAt;
-    private float downY;
     private float pinchDist;
     private boolean inRuler;
     private float[] pts = new float[4096];
 
+    // What the drag in progress would do, shown while the finger is still down.
+    private int liveTrack = -1;
+    private long liveFrom, liveTo, liveIn, liveOut;
+    private int liveCopies;
+    private long[] liveFades;
+
     public Timeline(Panel p) { this.p = p; }
-
-    @Override public void tick(Ui ui, float dt) {
-        // Resting a finger on a track opens the menu for the region under it.
-        if (mode == SCRUB && !inRuler && p1 >= 0 && travel <= 6 * ui.u && ui.time - downAt > HOLD) {
-            mode = DEAD;
-            int t = laneAt(ui, downY);
-            long f = (long) Math.max(0, frameAt(ui, p1x));
-            if (t >= 0) {
-                pick(ui, t, f);
-                p.host.openRegion(t, f);
-            } else {
-                p.host.openEdit(-1);
-            }
-        }
-    }
-
-    /** Which track's lane a point falls in, or -1 for the ruler. */
-    private int laneAt(Ui ui, float py) {
-        float rh = rulerH(ui);
-        if (py < y + rh) return -1;
-        int t = (int) ((py - y - rh) / ((h - rh) / Const.TRACKS));
-        return t < 0 ? -1 : Math.min(Const.TRACKS - 1, t);
-    }
-
-    /** Marks the region under a point as the one being worked on. */
-    private void pick(Ui ui, int track, long frame) {
-        Session s = p.session();
-        long len = s.tracks[track].frames();
-        if (len == 0) { p.clearSelection(); return; }
-        long[] r = Regions.at(p.st().tracks[track].splits, len, frame);
-        if (r != null) p.select(track, r[0], r[1]);
-    }
 
     private float rulerH(Ui ui) { return 20 * ui.u; }
     private float headX() { return x + w * 0.34f; }
+    private float laneH(Ui ui) { return (h - rulerH(ui)) / Const.TRACKS; }
+    private float laneTop(Ui ui, int t) { return y + rulerH(ui) + t * laneH(ui); }
     private double fpp(Ui ui) { return p.st().zoom / ui.u; }
     private double frameAt(Ui ui, float px) { return p.engine.position() + (px - headX()) * fpp(ui); }
     private float xOf(Ui ui, double frame) { return (float) (headX() + (frame - p.engine.position()) / fpp(ui)); }
+
+    // ------------------------------------------------------------- drawing
 
     @Override public void draw(Gfx g, Ui ui) {
         Theme th = ui.theme;
@@ -76,7 +61,7 @@ public class Timeline extends Widget {
         Engine e = p.engine;
         float u = ui.u, rh = rulerH(ui), hx = headX();
         double fpp = fpp(ui), pos = e.position();
-        float laneH = (h - rh) / Const.TRACKS;
+        float laneH = laneH(ui);
         g.save();
         g.clip(x, y, x + w, y + h);
 
@@ -91,7 +76,7 @@ public class Timeline extends Widget {
         boolean recording = e.state() == Engine.RECORDING;
         float step = Math.max(1.5f, 2 * u);
         for (int t = 0; t < Const.TRACKS; t++) {
-            float ly = y + rh + t * laneH, cy = ly + laneH / 2;
+            float ly = laneTop(ui, t), cy = ly + laneH / 2;
             g.fillRect(x, ly, x + w, ly + Math.max(1, 0.7f * u), th.screenGrid);
             boolean armed = st.tracks[t].arm;
             if (armed && recording) g.fillRect(x, ly + 1, x + w, ly + laneH, Theme.alpha(th.rec, 38));
@@ -99,25 +84,10 @@ public class Timeline extends Widget {
             int col = heard ? th.track[t] : Theme.alpha(th.track[t], 90);
             PeakData pk = s.tracks[t].peaks;
             long len = pk.frames();
-            // Where this track is cut into regions, and which one was last touched.
-            if (len > 0) {
-                long[] splits = Regions.inside(st.tracks[t].splits, len);
-                boolean picked = p.selTrack == t;
-                if (picked) {
-                    float ra = xOf(ui, p.selFrom), rb = xOf(ui, p.selTo);
-                    if (rb > x && ra < x + w) {
-                        float l = Math.max(x, ra), r = Math.min(x + w, rb);
-                        g.fillRect(l, ly + 1, r, ly + laneH, Theme.alpha(th.track[t], 44));
-                        if (ra > x) g.fillRect(ra, ly + 1, ra + Math.max(1, 1.4f * u), ly + laneH, th.track[t]);
-                        if (rb < x + w) g.fillRect(rb - Math.max(1, 1.4f * u), ly + 1, rb, ly + laneH, th.track[t]);
-                    }
-                }
-                for (long sp : splits) {
-                    float bx = xOf(ui, sp);
-                    if (bx <= x || bx >= x + w) continue;
-                    g.fillRect(bx, ly + 2 * u, bx + Math.max(1, 0.8f * u), ly + laneH - 2 * u, Theme.alpha(th.screenInk, 110));
-                }
-            }
+            long[] fades = t == liveTrack && liveFades != null ? liveFades : st.tracks[t].fades;
+
+            if (len > 0) drawRegionBacks(g, ui, t, len, ly, laneH);
+
             int n = 0;
             float amp = laneH / 2 - 2 * u;
             for (float px = x; px < x + w && len > 0; px += step) {
@@ -126,6 +96,8 @@ public class Timeline extends Widget {
                 if (f0 >= len) break;
                 float a = pk.peak((long) Math.max(0, f0), (long) Math.max(1, Math.ceil(f1)));
                 if (a <= 0) continue;
+                a *= Fades.gainAt(fades, (f0 + f1) / 2);
+                if (a <= 0) continue;
                 float hgt = Math.max(0.6f * u, (float) Math.pow(a, 0.55) * amp);
                 if (n + 4 > pts.length) pts = java.util.Arrays.copyOf(pts, pts.length * 2);
                 float mx = px + step / 2;
@@ -133,19 +105,19 @@ public class Timeline extends Widget {
             }
             if (n > 0) g.lines(pts, n, step * 0.72f, col);
             else if (len == 0) g.line(Math.max(x0, x), cy, x + w, cy, Math.max(1, 0.7f * u), th.screenGrid);
-            // Track number, and a red dot when the track is armed.
+
+            if (len > 0) drawRegionFront(g, ui, t, ly, laneH, fades);
+
             g.text(String.valueOf(t + 1), x + 8 * u, ly + 9 * u, 9 * u, armed ? th.rec : th.screenSoft, Gfx.CENTER, Gfx.BOLD);
             if (armed) g.fillCircle(x + 8 * u, ly + 20 * u, 2.6f * u, th.rec);
         }
 
-        // End of the song.
         long song = s.songFrames();
         if (song > 0) {
             float xe = xOf(ui, song);
             if (xe > x && xe < x + w) g.fillRect(xe, y + rh, xe + Math.max(1, u), y + h, th.screenFaint);
         }
 
-        // Marks reach down through the tracks.
         if (st.markA >= 0) {
             int mc = markColor(th, st);
             float xa = xOf(ui, st.markA);
@@ -156,11 +128,77 @@ public class Timeline extends Widget {
             }
         }
 
-        // The head.
         g.fillRect(hx - 0.8f * u, y + rh - 3 * u, hx + 0.8f * u, y + h, th.screenInk);
         float[] tri = {hx - 5 * u, y + rh - 8 * u, hx + 5 * u, y + rh - 8 * u, hx, y + rh - 1 * u};
         g.poly(tri, 3, th.screenInk);
         g.restore();
+    }
+
+    /** The tint and the region boundaries behind a track's waveform. */
+    private void drawRegionBacks(Gfx g, Ui ui, int t, long len, float ly, float laneH) {
+        Theme th = ui.theme;
+        float u = ui.u;
+        SessionState st = p.st();
+        boolean picked = p.selTrack == t;
+        long from = p.selFrom, to = p.selTo;
+        if (picked && liveTrack == t && (mode == TRIM_L || mode == TRIM_R || mode == MOVE)) {
+            if (mode == MOVE) {
+                // Where it came from stays marked out, faintly.
+                float ga = xOf(ui, p.selFrom), gb = xOf(ui, p.selTo);
+                g.fillRect(Math.max(x, ga), ly + 1, Math.min(x + w, gb), ly + laneH, Theme.alpha(th.screenInk, 20));
+            }
+            from = liveFrom; to = liveTo;
+        }
+        if (picked) {
+            float ra = xOf(ui, from), rb = xOf(ui, to);
+            if (rb > x && ra < x + w) {
+                g.fillRect(Math.max(x, ra), ly + 1, Math.min(x + w, rb), ly + laneH, Theme.alpha(th.track[t], 44));
+            }
+        }
+        for (long sp : Regions.inside(st.tracks[t].splits, len)) {
+            float bx = xOf(ui, sp);
+            if (bx <= x || bx >= x + w) continue;
+            g.fillRect(bx, ly + 2 * u, bx + Math.max(1, 0.8f * u), ly + laneH - 2 * u, Theme.alpha(th.screenInk, 110));
+        }
+    }
+
+    /** The picked-out region's edges, fade lines and handles, over the waveform. */
+    private void drawRegionFront(Gfx g, Ui ui, int t, float ly, float laneH, long[] fades) {
+        Theme th = ui.theme;
+        float u = ui.u;
+        if (p.selTrack != t) return;
+        long from = p.selFrom, to = p.selTo;
+        if (liveTrack == t && (mode == TRIM_L || mode == TRIM_R || mode == MOVE)) { from = liveFrom; to = liveTo; }
+        float ra = xOf(ui, from), rb = xOf(ui, to);
+        if (rb < x || ra > x + w) return;
+        float top = ly + 2 * u, bottom = ly + laneH - 1;
+
+        // The fades, drawn as the lines a tape editor draws.
+        long fin = Fades.inLen(fades, from, to), fout = Fades.outLen(fades, from, to);
+        if (fin > 0) g.line(ra, bottom, xOf(ui, from + fin), top, 1.4f * u, Theme.alpha(th.screenInk, 170));
+        if (fout > 0) g.line(xOf(ui, to - fout), top, rb, bottom, 1.4f * u, Theme.alpha(th.screenInk, 170));
+
+        if (ra > x) g.fillRect(ra, ly + 1, ra + Math.max(1, 1.4f * u), ly + laneH, th.track[t]);
+        if (rb < x + w) g.fillRect(rb - Math.max(1, 1.4f * u), ly + 1, rb, ly + laneH, th.track[t]);
+
+        // What a repeat drag would lay down.
+        if (mode == REPEAT && liveTrack == t && liveCopies > 0) {
+            long n = to - from;
+            for (int c = 0; c < liveCopies; c++) {
+                float ca = xOf(ui, to + (long) c * n), cb = xOf(ui, to + (long) (c + 1) * n);
+                if (cb < x || ca > x + w) continue;
+                g.fillRect(Math.max(x, ca), ly + 1, Math.min(x + w, cb), ly + laneH, Theme.alpha(th.track[t], 30));
+                g.fillRect(cb - Math.max(1, u), ly + 1, cb, ly + laneH, Theme.alpha(th.track[t], 160));
+            }
+        }
+
+        // The handles: two on top for the fades, one below for repeats.
+        float hs = Math.min(9 * u, (rb - ra) / 3f);
+        if (hs < 4 * u) return;
+        int hc = Theme.alpha(th.screenInk, 200);
+        g.fillRound(ra, top, ra + hs, top + hs, hs * 0.28f, hc);
+        g.fillRound(rb - hs, top, rb, top + hs, hs * 0.28f, hc);
+        g.fillRound(rb - hs, bottom - hs, rb, bottom, hs * 0.28f, Theme.alpha(th.track[t], 235));
     }
 
     private static int markColor(Theme th, SessionState st) {
@@ -199,7 +237,7 @@ public class Timeline extends Widget {
             double need = 64 * u * fpp / Const.SR;
             int si = 0;
             while (si < steps.length - 1 && steps[si] < need) si++;
-            double step = steps[si] * Const.SR, minor = step / subs[si];
+            double stepF = steps[si] * Const.SR, minor = stepF / subs[si];
             long k0 = (long) Math.max(0, Math.ceil(fl / minor)), k1 = (long) Math.floor(fr / minor);
             for (long k = k0; k <= k1; k++) {
                 float tx = (float) (hx + (k * minor - pos) / fpp);
@@ -208,7 +246,6 @@ public class Timeline extends Widget {
                 if (major) g.text(clock(k * minor / Const.SR, steps[si] < 1), tx + 3 * u, y + 7 * u, 8.5f * u, th.screenSoft, Gfx.LEFT, Gfx.MEDIUM);
             }
         }
-        // The two marks and the stretch between them.
         if (st.markA >= 0) {
             int mc = markColor(th, st);
             float xa = xOf(ui, st.markA);
@@ -250,6 +287,53 @@ public class Timeline extends Widget {
         return Math.abs(near - frame) / fpp(ui) < 10 * ui.u ? near : frame;
     }
 
+    private int laneAt(Ui ui, float py) {
+        float rh = rulerH(ui);
+        if (py < y + rh) return -1;
+        int t = (int) ((py - y - rh) / laneH(ui));
+        return t < 0 ? -1 : Math.min(Const.TRACKS - 1, t);
+    }
+
+    /** Marks the region under a point as the one being worked on. */
+    private boolean pick(Ui ui, int track, long frame) {
+        Session s = p.session();
+        long len = s.tracks[track].frames();
+        if (len == 0) { p.clearSelection(); return false; }
+        long[] r = Regions.at(p.st().tracks[track].splits, len, frame);
+        if (r == null) return false;
+        p.select(track, r[0], r[1]);
+        return true;
+    }
+
+    /** Which handle of the picked-out region a press landed on, if any. */
+    private int handleAt(Ui ui, int track, float px, float py) {
+        if (p.selTrack != track) return IDLE;
+        if (p.session().tracks[track].frames() == 0) return IDLE;
+        float ra = xOf(ui, p.selFrom), rb = xOf(ui, p.selTo);
+        if (rb - ra < 12 * ui.u) return IDLE;
+        float reach = Math.max(10 * ui.u, Math.min(18 * ui.u, (rb - ra) / 3f));
+        float ly = laneTop(ui, track), lh = laneH(ui);
+        boolean top = py < ly + lh * 0.45f, bottom = py > ly + lh * 0.55f;
+        if (Math.abs(px - ra) <= reach) return top ? FADE_IN : TRIM_L;
+        if (Math.abs(px - rb) <= reach) return top ? FADE_OUT : (bottom ? REPEAT : TRIM_R);
+        return IDLE;
+    }
+
+    @Override public void tick(Ui ui, float dt) {
+        // Holding still on a track takes hold of its region, ready to drag.
+        if (mode == SCRUB && !inRuler && p1 >= 0 && travel <= 6 * ui.u && ui.time - downAt > HOLD) {
+            int t = laneAt(ui, downY);
+            if (t >= 0 && pick(ui, t, (long) Math.max(0, frameAt(ui, startX)))) {
+                mode = MOVE;
+                liveTrack = t; liveFrom = p.selFrom; liveTo = p.selTo;
+                grabOff = startX - xOf(ui, p.selFrom);
+                p.host.haptic();
+            } else {
+                mode = DEAD;
+            }
+        }
+    }
+
     @Override public boolean down(Ui ui, int id, float px, float py) {
         SessionState st = p.st();
         if (p1 < 0) {
@@ -263,6 +347,20 @@ public class Timeline extends Widget {
                 float reach = 20 * ui.u;
                 if (da < reach && da <= db) { mode = MARK_A; grabOff = px - xOf(ui, st.markA); }
                 else if (db < reach) { mode = MARK_B; grabOff = px - xOf(ui, st.markB); }
+                return true;
+            }
+            int t = laneAt(ui, py);
+            if (t >= 0) {
+                int handle = handleAt(ui, t, px, py);
+                if (handle != IDLE) {
+                    mode = handle;
+                    liveTrack = t;
+                    liveFrom = p.selFrom; liveTo = p.selTo;
+                    liveIn = Fades.inLen(st.tracks[t].fades, liveFrom, liveTo);
+                    liveOut = Fades.outLen(st.tracks[t].fades, liveFrom, liveTo);
+                    liveCopies = 0;
+                    liveFades = st.tracks[t].fades;
+                }
             }
             return true;
         }
@@ -271,6 +369,7 @@ public class Timeline extends Widget {
             mode = PINCH;
             pinchDist = Math.max(24 * ui.u, Math.abs(p2x - p1x));
             pinchZoom = st.zoom;
+            clearLive();
             return true;
         }
         return false;
@@ -278,18 +377,15 @@ public class Timeline extends Widget {
 
     @Override public void move(Ui ui, int id, float px, float py) {
         SessionState st = p.st();
-        if (id == p1) p1x = px; else if (id == p2) p2x = px; else return;
+        if (id == p1) { p1x = px; travel = Math.max(travel, Math.abs(px - startX)); }
+        else if (id == p2) p2x = px;
+        else return;
         switch (mode) {
             case SCRUB:
                 if (id != p1) break;
-                travel = Math.max(travel, Math.abs(px - startX));
-                if (travel > 6 * ui.u) {
-                    double np = startPos - (px - startX) * fpp(ui);
-                    p.engine.locate((long) Math.max(0, np));
-                }
+                if (travel > 6 * ui.u) p.engine.locate((long) Math.max(0, startPos - (px - startX) * fpp(ui)));
                 break;
             case MARK_A: {
-                travel = Math.max(travel, Math.abs(px - startX));
                 long f = (long) Math.max(0, snap(ui, frameAt(ui, px - grabOff)));
                 if (st.markB > 0) f = Math.min(f, st.markB - Const.SR / 5);
                 st.markA = Math.max(0, f);
@@ -297,7 +393,6 @@ public class Timeline extends Widget {
                 break;
             }
             case MARK_B: {
-                travel = Math.max(travel, Math.abs(px - startX));
                 long f = (long) snap(ui, frameAt(ui, px - grabOff));
                 st.markB = Math.min(Const.MAX_TAPE_FRAMES, Math.max(st.markA + Const.SR / 5, f));
                 p.changed();
@@ -310,6 +405,46 @@ public class Timeline extends Widget {
                 p.changed();
                 break;
             }
+            case FADE_IN:
+            case FADE_OUT: {
+                long region = p.selTo - p.selFrom;
+                long f = (long) frameAt(ui, px);
+                if (mode == FADE_IN) liveIn = Math.max(0, Math.min(f - p.selFrom, region));
+                else liveOut = Math.max(0, Math.min(p.selTo - f, region));
+                liveFades = Fades.set(st.tracks[liveTrack].fades, p.selFrom, p.selTo, liveIn, liveOut);
+                p.invalidate();
+                break;
+            }
+            case TRIM_L: {
+                long f = (long) Math.max(0, snap(ui, frameAt(ui, px)));
+                liveFrom = Math.min(f, p.selTo - Regions.MIN);
+                liveTo = p.selTo;
+                p.invalidate();
+                break;
+            }
+            case TRIM_R: {
+                long len = p.session().tracks[liveTrack].frames();
+                long f = (long) snap(ui, frameAt(ui, px));
+                liveFrom = p.selFrom;
+                liveTo = Math.max(p.selFrom + Regions.MIN, Math.min(f, len));
+                p.invalidate();
+                break;
+            }
+            case REPEAT: {
+                long n = Math.max(1, p.selTo - p.selFrom);
+                double past = frameAt(ui, px) - p.selTo;
+                liveCopies = (int) Math.max(0, Math.min(16, Math.round(past / n)));
+                p.invalidate();
+                break;
+            }
+            case MOVE: {
+                long n = p.selTo - p.selFrom;
+                long f = (long) Math.max(0, snap(ui, frameAt(ui, px - grabOff)));
+                liveFrom = f;
+                liveTo = f + n;
+                p.invalidate();
+                break;
+            }
             default:
                 break;
         }
@@ -320,19 +455,61 @@ public class Timeline extends Widget {
         if (id != p1) return;
         if (p2 >= 0) { p1 = p2; p1x = p2x; p2 = -1; mode = DEAD; return; }
         p1 = -1;
-        boolean tap = mode == SCRUB && travel <= 6 * ui.u && !cancelled;
+        int was = mode;
         mode = IDLE;
-        if (!tap) return;
+        if (cancelled) { clearLive(); return; }
+        switch (was) {
+            case FADE_IN:
+            case FADE_OUT:
+                p.host.regionFade(liveTrack, p.selFrom, p.selTo, liveIn, liveOut);
+                clearLive();
+                return;
+            case TRIM_L:
+            case TRIM_R:
+                if (liveFrom != p.selFrom || liveTo != p.selTo) {
+                    p.host.regionTrim(liveTrack, p.selFrom, p.selTo, liveFrom, liveTo);
+                }
+                clearLive();
+                return;
+            case REPEAT:
+                if (liveCopies > 0) p.host.regionRepeat(liveTrack, p.selFrom, p.selTo, liveCopies);
+                clearLive();
+                return;
+            case MOVE:
+                if (liveFrom != p.selFrom) p.host.regionMove(liveTrack, p.selFrom, p.selTo, liveFrom);
+                clearLive();
+                return;
+            case SCRUB:
+                break;
+            default:
+                clearLive();
+                return;
+        }
+        if (travel > 6 * ui.u) return;
         if (inRuler) {
-            p.engine.locate((long) Math.max(0, snap(ui, frameAt(ui, px))));
-        } else if (ui.time - lastTap < 0.35) {
+            if (ui.time - lastTap < 0.35) { lastTap = -10; toggleFit(ui); }
+            else { lastTap = ui.time; p.engine.locate((long) Math.max(0, snap(ui, frameAt(ui, px)))); }
+            return;
+        }
+        int t = laneAt(ui, py);
+        if (t < 0) return;
+        long f = (long) Math.max(0, frameAt(ui, px));
+        if (ui.time - lastTap < 0.35) {
+            // Two taps open everything that can be done to the region.
             lastTap = -10;
-            toggleFit(ui);
+            pick(ui, t, f);
+            p.host.openRegion(t, f);
         } else {
             lastTap = ui.time;
-            int t = laneAt(ui, py);
-            if (t >= 0) pick(ui, t, (long) Math.max(0, frameAt(ui, px)));
+            pick(ui, t, f);
         }
+    }
+
+    private void clearLive() {
+        liveTrack = -1;
+        liveFades = null;
+        liveCopies = 0;
+        p.invalidate();
     }
 
     /** Zooms out to show the whole song, or back to where the zoom was. */

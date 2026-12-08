@@ -35,6 +35,10 @@ public class PanelTest implements Panel.Host {
     @Override public void editTempo() { calls.add("tempo"); }
     @Override public void openEdit(int track) { calls.add("edit" + track); }
     @Override public void openRegion(int track, long frame) { calls.add("region" + track + "@" + frame); }
+    @Override public void regionFade(int t, long a, long b, long i, long o) { calls.add("fade" + t + ":" + i + ":" + o); }
+    @Override public void regionTrim(int t, long a, long b, long f, long e) { calls.add("trim" + t + ":" + f + ":" + e); }
+    @Override public void regionMove(int t, long a, long b, long s) { calls.add("move" + t + ":" + s); }
+    @Override public void regionRepeat(int t, long a, long b, int c) { calls.add("repeat" + t + ":" + c); }
     @Override public void toast(String key) { calls.add("toast:" + key); }
     @Override public void haptic() { }
 
@@ -349,6 +353,7 @@ public class PanelTest implements Panel.Host {
         Timeline tl = (Timeline) find(Timeline.class, 0);
         rig.e.locate(5 * SR);
         float lanesY = tl.y + tl.h * 0.6f, mid = tl.x + tl.w / 2;
+        float rulerY = tl.y + 8 * panel.u;
 
         // Dragging the tape to the left moves forward in time.
         panel.pointerDown(0, mid, lanesY);
@@ -368,7 +373,7 @@ public class PanelTest implements Panel.Host {
 
         // A tap on the ruler jumps there.
         double pos = rig.e.position();
-        float rulerY = tl.y + 8 * panel.u, tapX = tl.x + tl.w * 0.8f;
+        float tapX = tl.x + tl.w * 0.8f;
         panel.pointerDown(0, tapX, rulerY);
         panel.frame(0.05f);
         panel.pointerUp(0, tapX, rulerY, false);
@@ -385,53 +390,166 @@ public class PanelTest implements Panel.Host {
         panel.pointerUp(0, bx + 120, rulerY, false);
         assertEquals(st.markA + (150 + 120) * st.zoom / panel.u, st.markB, 1.5 * st.zoom / panel.u);
 
-        // Two taps on the tracks show the whole song; two more go back.
+        // Two taps on the ruler show the whole song; two more go back.
         double z1 = st.zoom;
         for (int k = 0; k < 2; k++) {
-            panel.pointerDown(0, mid, lanesY); panel.frame(0.03f); panel.pointerUp(0, mid, lanesY, false); panel.frame(0.08f);
+            panel.pointerDown(0, mid, rulerY); panel.frame(0.03f); panel.pointerUp(0, mid, rulerY, false); panel.frame(0.08f);
         }
         assertNotEquals(z1, st.zoom, 1e-9);
         assertTrue("the whole song fits", 20.0 * SR / (st.zoom / panel.u) <= tl.w * 0.66f);
         panel.frame(0.5f);
         for (int k = 0; k < 2; k++) {
-            panel.pointerDown(0, mid, lanesY); panel.frame(0.03f); panel.pointerUp(0, mid, lanesY, false); panel.frame(0.08f);
+            panel.pointerDown(0, mid, rulerY); panel.frame(0.03f); panel.pointerUp(0, mid, rulerY, false); panel.frame(0.08f);
         }
         assertEquals(z1, st.zoom, 1e-9);
     }
 
-    @Test public void aLongPressOnATrackOpensItsRegionMenu() throws Exception {
+    /** The middle of track {@code t}'s lane. */
+    private float laneY(Timeline tl, int t) {
+        float laneH = (tl.h - 20 * panel.u) / 4;
+        return tl.y + 20 * panel.u + laneH * (t + 0.5f);
+    }
+
+    private float frameX(Timeline tl, long frame) {
+        return tl.x + tl.w * 0.34f + (float) ((frame - rig.e.position()) / (rig.s.state.zoom / panel.u));
+    }
+
+    /**
+     * Checks the one thing the panel asked for. Frames worked out from a finger
+     * position land within a sample or two of the intended one, so the numbers
+     * are compared with a little room.
+     */
+    private void assertCall(String want) {
+        assertFalse("nothing happened", calls.isEmpty());
+        String got = calls.get(0);
+        String[] a = want.replace('@', ':').split(":"), b = got.replace('@', ':').split(":");
+        assertEquals(want + " vs " + got, a.length, b.length);
+        assertEquals(want + " vs " + got, a[0], b[0]);
+        for (int i = 1; i < a.length; i++) {
+            assertEquals(want + " vs " + got, Double.parseDouble(a[i]), Double.parseDouble(b[i]), 600);
+        }
+    }
+
+    private void press(float x, float y) { panel.pointerDown(0, x, y); panel.frame(0.05f); }
+
+    private void dragTo(float x, float y, int steps) {
+        for (int i = 1; i <= steps; i++) { panel.pointerMove(0, x, y); panel.frame(0.02f); }
+    }
+
+    private void release(float x, float y) { panel.pointerUp(0, x, y, false); panel.frame(0.4f); }
+
+    @Test public void tapPicksARegionAndTwoTapsOpenItsMenu() {
         panel.layout(1080, 2130, 3f);
         rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
         Timeline tl = (Timeline) find(Timeline.class, 0);
-        rig.e.locate(5 * SR);
-        float laneH = (tl.h - 20 * panel.u) / 4;
-        float lane2 = tl.y + 20 * panel.u + laneH * 1.5f;      // the middle of track 2's lane
-        float px = tl.x + tl.w * 0.34f;                        // under the playback head
+        float px = frameX(tl, 6 * SR), py = laneY(tl, 1);
 
-        panel.pointerDown(0, px, lane2);
-        for (int i = 0; i < 40; i++) panel.frame(0.02f);       // hold still
-        panel.pointerUp(0, px, lane2, false);
-        assertTrue("the menu opened for track 2: " + calls, calls.contains("region1@" + 5 * SR));
-        assertEquals("and that region is picked out", 1, panel.selTrack);
+        press(px, py);
+        release(px, py);
+        assertEquals("one tap picks it out", 1, panel.selTrack);
         assertEquals(4 * SR, panel.selFrom);
         assertEquals(9 * SR, panel.selTo);
+        assertTrue("and opens nothing: " + calls, calls.isEmpty());
 
-        // A short tap picks a region out without opening anything.
-        calls.clear();
-        float later = px + 100;
-        panel.pointerDown(0, later, lane2);
-        panel.frame(0.05f);
-        panel.pointerUp(0, later, lane2, false);
-        panel.frame(0.5f);
-        assertTrue(calls.isEmpty());
-        assertEquals(1, panel.selTrack);
+        // Two taps in quick succession open the menu.
+        panel.pointerDown(0, px, py); panel.frame(0.03f); panel.pointerUp(0, px, py, false); panel.frame(0.08f);
+        panel.pointerDown(0, px, py); panel.frame(0.03f); panel.pointerUp(0, px, py, false); panel.frame(0.08f);
+        assertCall("region1@" + 6 * SR);
+    }
 
-        // Dragging scrubs the tape instead of opening the menu.
+    @Test public void holdingARegionLetsItBeDraggedElsewhere() {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        float py = laneY(tl, 1);
+        float from = frameX(tl, 6 * SR);
+        press(from, py);
+        release(from, py);                       // pick it out first
         calls.clear();
-        panel.pointerDown(0, px, lane2);
-        for (int i = 1; i <= 10; i++) { panel.pointerMove(0, px - 20 * i, lane2); panel.frame(0.06f); }
-        panel.pointerUp(0, px - 200, lane2, false);
-        assertTrue("a drag is not a long press: " + calls, calls.isEmpty());
+
+        press(from, py);
+        for (int i = 0; i < 30; i++) panel.frame(0.02f);   // hold still
+        float to = frameX(tl, 8 * SR);                      // then drag two seconds later
+        dragTo(to, py, 8);
+        release(to, py);
+        assertEquals("one move, no scrub", 1, calls.size());
+        assertCall("move1:" + 6 * SR);
+    }
+
+    @Test public void theCornerHandlesDrawFadesAndRepeats() {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        float laneH = (tl.h - 20 * panel.u) / 4;
+        float laneTop = tl.y + 20 * panel.u + laneH;
+        float mid = laneY(tl, 1);
+        press(frameX(tl, 6 * SR), mid);
+        release(frameX(tl, 6 * SR), mid);
+        calls.clear();
+
+        // Top left corner: fade in.
+        float topY = laneTop + laneH * 0.2f;
+        press(frameX(tl, 4 * SR), topY);
+        dragTo(frameX(tl, 5 * SR), topY, 6);
+        release(frameX(tl, 5 * SR), topY);
+        assertCall("fade1:" + SR + ":0");
+        calls.clear();
+
+        // Top right corner: fade out.
+        press(frameX(tl, 9 * SR), topY);
+        dragTo(frameX(tl, 8 * SR), topY, 6);
+        release(frameX(tl, 8 * SR), topY);
+        assertCall("fade1:0:" + SR);
+        calls.clear();
+
+        // Bottom right corner: repeat it twice over.
+        float lowY = laneTop + laneH * 0.8f;
+        press(frameX(tl, 9 * SR), lowY);
+        dragTo(frameX(tl, 19 * SR), lowY, 6);
+        release(frameX(tl, 19 * SR), lowY);
+        assertCall("repeat1:2");
+    }
+
+    @Test public void theEdgesShortenAndLengthenARegion() {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        float mid = laneY(tl, 1);
+        press(frameX(tl, 6 * SR), mid);
+        release(frameX(tl, 6 * SR), mid);
+        calls.clear();
+
+        // The right edge, dragged in.
+        press(frameX(tl, 9 * SR), mid);
+        dragTo(frameX(tl, 7 * SR), mid, 6);
+        release(frameX(tl, 7 * SR), mid);
+        assertCall("trim1:" + 4 * SR + ":" + 7 * SR);
+        calls.clear();
+
+        // The left edge, dragged out.
+        press(frameX(tl, 4 * SR), mid);
+        dragTo(frameX(tl, 2 * SR), mid, 6);
+        release(frameX(tl, 2 * SR), mid);
+        assertCall("trim1:" + 2 * SR + ":" + 9 * SR);
+    }
+
+    @Test public void handlesBelongToThePickedRegionOnly() {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        float mid = laneY(tl, 1);
+        // Nothing picked out yet, so an edge drag scrubs the tape as it always did.
+        double before = rig.e.position();
+        press(frameX(tl, 9 * SR), mid);
+        dragTo(frameX(tl, 9 * SR) - 200, mid, 6);
+        release(frameX(tl, 9 * SR) - 200, mid);
+        assertTrue("it scrubbed instead: " + calls, calls.isEmpty());
+        assertTrue(rig.e.position() > before);
     }
 
     @Test public void aLongPressOnTheStripHeadOpensTheTrackMenu() {

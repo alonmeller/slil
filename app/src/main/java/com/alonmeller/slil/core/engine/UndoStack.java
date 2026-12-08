@@ -24,7 +24,7 @@ public final class UndoStack {
     /** What kind of thing was done; the app shows a matching label. */
     public static final int RECORD = 1, CLEAR = 2, MERGE = 3, IMPORT = 4, REVERSE = 5, ERASE = 6,
             CUT = 7, TRIM = 8, DUPLICATE = 9, INSERT = 10,
-            SPLIT = 11, JOIN = 12, FX = 13, PASTE = 14;
+            SPLIT = 11, JOIN = 12, FX = 13, PASTE = 14, FADE = 15, MOVE = 16, REPEAT = 17;
 
     public abstract static class Action {
         public final int kind;

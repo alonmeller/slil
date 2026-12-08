@@ -69,6 +69,9 @@ public final class Strings {
         put("kind_12", "join", "איחוד");
         put("kind_13", "effect", "אפקט");
         put("kind_14", "paste", "הדבקה");
+        put("kind_15", "fade", "פייד");
+        put("kind_16", "move", "הזזה");
+        put("kind_17", "repeat", "חזרות");
 
         // Editing between the marks
         put("menu_edit", "Edit between A and B…", "עריכה בין A ל-B…");
@@ -92,6 +95,7 @@ public final class Strings {
         put("region_join", "Join to the next region", "איחוד עם הקטע הבא");
         put("region_fade_in", "Fade in\u2026", "פתיחה הדרגתית (fade in)\u2026");
         put("region_fade_out", "Fade out\u2026", "סגירה הדרגתית (fade out)\u2026");
+        put("region_fade_clear", "Take the fades off", "ביטול הפייד");
         put("region_gain", "Level\u2026", "עוצמה\u2026");
         put("region_normalize", "Normalise", "נרמול");
         put("region_reverse", "Reverse", "היפוך");

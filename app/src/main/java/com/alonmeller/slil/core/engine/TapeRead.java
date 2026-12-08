@@ -16,6 +16,17 @@ final class TapeRead {
      * @return false when the result is silence (dst is then left untouched)
      */
     static boolean read(TapeIo io, TapeFile tape, double pos, double speed, int k, float[] dst, float[] scratch) {
+        return read(io, tape, null, pos, speed, k, dst, scratch);
+    }
+
+    /** The same, shaped by the track's fades. */
+    static boolean read(TapeIo io, TapeFile tape, long[] fades, double pos, double speed, int k, float[] dst, float[] scratch) {
+        if (!readRaw(io, tape, pos, speed, k, dst, scratch)) return false;
+        com.alonmeller.slil.core.model.Fades.apply(fades, dst, k, pos, speed);
+        return true;
+    }
+
+    private static boolean readRaw(TapeIo io, TapeFile tape, double pos, double speed, int k, float[] dst, float[] scratch) {
         if (tape == null) return false;
         long len = tape.frames();
         if (len == 0) return false;
