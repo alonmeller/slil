@@ -34,6 +34,7 @@ public class PanelTest implements Panel.Host {
     @Override public void openInputMenu() { calls.add("input"); }
     @Override public void editTempo() { calls.add("tempo"); }
     @Override public void openEdit(int track) { calls.add("edit" + track); }
+    @Override public void openRegion(int track, long frame) { calls.add("region" + track + "@" + frame); }
     @Override public void toast(String key) { calls.add("toast:" + key); }
     @Override public void haptic() { }
 
@@ -396,6 +397,58 @@ public class PanelTest implements Panel.Host {
             panel.pointerDown(0, mid, lanesY); panel.frame(0.03f); panel.pointerUp(0, mid, lanesY, false); panel.frame(0.08f);
         }
         assertEquals(z1, st.zoom, 1e-9);
+    }
+
+    @Test public void aLongPressOnATrackOpensItsRegionMenu() throws Exception {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        rig.e.locate(5 * SR);
+        float laneH = (tl.h - 20 * panel.u) / 4;
+        float lane2 = tl.y + 20 * panel.u + laneH * 1.5f;      // the middle of track 2's lane
+        float px = tl.x + tl.w * 0.34f;                        // under the playback head
+
+        panel.pointerDown(0, px, lane2);
+        for (int i = 0; i < 40; i++) panel.frame(0.02f);       // hold still
+        panel.pointerUp(0, px, lane2, false);
+        assertTrue("the menu opened for track 2: " + calls, calls.contains("region1@" + 5 * SR));
+        assertEquals("and that region is picked out", 1, panel.selTrack);
+        assertEquals(4 * SR, panel.selFrom);
+        assertEquals(9 * SR, panel.selTo);
+
+        // A short tap picks a region out without opening anything.
+        calls.clear();
+        float later = px + 100;
+        panel.pointerDown(0, later, lane2);
+        panel.frame(0.05f);
+        panel.pointerUp(0, later, lane2, false);
+        panel.frame(0.5f);
+        assertTrue(calls.isEmpty());
+        assertEquals(1, panel.selTrack);
+
+        // Dragging scrubs the tape instead of opening the menu.
+        calls.clear();
+        panel.pointerDown(0, px, lane2);
+        for (int i = 1; i <= 10; i++) { panel.pointerMove(0, px - 20 * i, lane2); panel.frame(0.06f); }
+        panel.pointerUp(0, px - 200, lane2, false);
+        assertTrue("a drag is not a long press: " + calls, calls.isEmpty());
+    }
+
+    @Test public void aLongPressOnTheStripHeadOpensTheTrackMenu() {
+        panel.layout(1080, 2130, 3f);
+        Widget head = null;
+        for (Widget w : panel.widgets) {
+            if (w.getClass().getSimpleName().equals("StripHead")) { head = w; break; }
+        }
+        assertTrue(head != null);
+        panel.pointerDown(0, head.x + head.w / 2, head.y + head.h / 2);
+        for (int i = 0; i < 40; i++) panel.frame(0.02f);
+        panel.pointerUp(0, head.x + head.w / 2, head.y + head.h / 2, false);
+        assertTrue(calls.contains("track0"));
+        // And it opens only once, not again on release.
+        int n = 0;
+        for (String c : calls) if (c.equals("track0")) n++;
+        assertEquals(1, n);
     }
 
     @Test public void metronomeControls() {

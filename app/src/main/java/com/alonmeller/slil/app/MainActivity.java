@@ -23,9 +23,11 @@ import android.widget.Toast;
 import com.alonmeller.slil.core.Const;
 import com.alonmeller.slil.core.engine.Engine;
 import com.alonmeller.slil.core.engine.Ops;
+import com.alonmeller.slil.core.engine.RegionFx;
 import com.alonmeller.slil.core.engine.UndoStack;
 import com.alonmeller.slil.core.io.WavWriter;
 import com.alonmeller.slil.core.model.Session;
+import com.alonmeller.slil.core.model.Regions;
 import com.alonmeller.slil.core.model.SessionStore;
 import com.alonmeller.slil.core.model.TrackState;
 import com.alonmeller.slil.ui.Panel;
@@ -416,6 +418,118 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         Dialogs.menu(this, Strings.get("track_title", t + 1), items, i -> acts.get(i).run());
     }
 
+    // --------------------------------------------------------------- regions
+
+    /** The clipboard: one copied region, kept as a file until another is copied. */
+    private File clipFile() { return new File(getCacheDir(), "clip.wav"); }
+
+    private boolean hasClip() { return clipFile().length() > 64; }
+
+    /** Everything that can be done to the region a finger landed on. */
+    @Override public void openRegion(final int track, final long frame) {
+        final long len = session.tracks[track].frames();
+        if (len == 0) { toast("region_empty"); openTrackMenu(track); return; }
+        final long[] r = Ops.regionAt(session, track, frame);
+        if (r == null) { openTrackMenu(track); return; }
+        final long from = r[0], to = r[1];
+        long[] splits = session.state.tracks[track].splits;
+        int index = Regions.indexAt(splits, len, from);
+        int total = Regions.count(splits, len);
+        panel.select(track, from, to);
+
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        add(items, acts, Strings.get("region_mark"), () -> {
+            session.state.markA = from;
+            session.state.markB = to;
+            session.markDirty();
+            haptic();
+            panel.invalidate();
+        });
+        add(items, acts, Strings.get("region_play"), () -> {
+            engine.locate(from);
+            engine.play();
+        });
+        add(items, acts, Strings.get("region_split"), () -> runJob(null, pg -> {
+            if (!Ops.splitAt(engine, track, frame)) main.post(() -> toast("region_cannot_split"));
+        }));
+        add(items, acts, Strings.get("region_join"), () -> runJob(null, pg -> {
+            if (!Ops.joinAt(engine, track, from)) main.post(() -> toast("region_no_join"));
+        }));
+        add(items, acts, Strings.get("region_fade_in"), () -> askFade(track, from, to, true));
+        add(items, acts, Strings.get("region_fade_out"), () -> askFade(track, from, to, false));
+        add(items, acts, Strings.get("region_gain"), () -> askGain(track, from, to));
+        add(items, acts, Strings.get("region_normalize"), () -> fx(track, from, to, RegionFx.normalize()));
+        add(items, acts, Strings.get("region_reverse"), () ->
+                runJob(Strings.get("working"), pg -> Ops.reverseRegion(engine, track, from, to, pg)));
+        add(items, acts, Strings.get("region_silence"), () -> fx(track, from, to, RegionFx.silence()));
+        add(items, acts, Strings.get("region_wear"), () ->
+                fx(track, from, to, RegionFx.wear(Math.max(0.5f, session.state.tape))));
+        add(items, acts, Strings.get("region_echo"), () -> fx(track, from, to, RegionFx.echo(session.state)));
+        add(items, acts, Strings.get("region_copy"), () -> runJob(null, pg -> {
+            long n = Ops.copyRegion(session, track, from, to, clipFile());
+            main.post(() -> toastText(Strings.get("region_copied", Timeline.clock(n / (double) Const.SR, true))));
+        }));
+        add(items, acts, Strings.get("region_cut"), () ->
+                runJob(Strings.get("working"), pg -> Ops.cutRange(engine, new int[] {track}, from, to, pg)));
+        add(items, acts, Strings.get("region_duplicate"), () ->
+                runJob(Strings.get("working"), pg -> Ops.duplicateRange(engine, new int[] {track}, from, to, pg)));
+        if (hasClip()) {
+            add(items, acts, Strings.get("region_paste_over"), () ->
+                    runJob(Strings.get("working"), pg -> Ops.pasteAt(engine, track, from, clipFile(), false, pg)));
+            add(items, acts, Strings.get("region_paste_insert"), () ->
+                    runJob(Strings.get("working"), pg -> Ops.pasteAt(engine, track, from, clipFile(), true, pg)));
+        }
+        add(items, acts, Strings.get("region_track_menu"), () -> openTrackMenu(track));
+        add(items, acts, Strings.get("region_all_tracks"), () -> openEdit(-1));
+
+        String nm = session.state.tracks[track].name;
+        String title = Strings.get("region_title", track + 1, index, total)
+                + (nm == null || nm.isEmpty() ? "" : " \u00B7 " + nm);
+        String note = Strings.get("region_span",
+                Timeline.clock(from / (double) Const.SR, true),
+                Timeline.clock(to / (double) Const.SR, true),
+                Timeline.clock((to - from) / (double) Const.SR, true));
+        Dialogs.menu(this, title, note, items, i -> acts.get(i).run());
+    }
+
+    /** Runs an effect over one region and keeps the shown region in step. */
+    private void fx(int track, long from, long to, RegionFx effect) {
+        runJob(Strings.get("working"), pg -> Ops.applyFx(engine, track, from, to, effect, pg));
+    }
+
+    private static final double[] FADE_SECONDS = {0.05, 0.1, 0.25, 0.5, 1, 2, 4};
+
+    private void askFade(int track, long from, long to, boolean in) {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        long region = to - from;
+        for (double sec : FADE_SECONDS) {
+            final long n = (long) (sec * Const.SR);
+            if (n > region) break;
+            add(items, acts, secs(sec), () -> fx(track, from, to, in ? RegionFx.fadeIn(n) : RegionFx.fadeOut(n)));
+        }
+        add(items, acts, Strings.get("fade_whole"), () -> fx(track, from, to, in ? RegionFx.fadeIn(region) : RegionFx.fadeOut(region)));
+        Dialogs.menu(this, Strings.get(in ? "region_fade_in" : "region_fade_out").replace("\u2026", ""),
+                Strings.get("fade_len_title"), items, i -> acts.get(i).run());
+    }
+
+    private static String secs(double sec) {
+        return sec < 1 ? String.format(Locale.US, "%.0f ms", sec * 1000) : String.format(Locale.US, "%.0f s", sec);
+    }
+
+    private static final double[] GAIN_STEPS = {12, 6, 3, 1, -1, -3, -6, -12, -24};
+
+    private void askGain(int track, long from, long to) {
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        for (double db : GAIN_STEPS) {
+            final double v = db;
+            add(items, acts, String.format(Locale.US, "%+.0f dB", db), () -> fx(track, from, to, RegionFx.gain(v)));
+        }
+        Dialogs.menu(this, Strings.get("gain_title"), null, items, i -> acts.get(i).run());
+    }
+
     /** The editing menu for the stretch between the marks. {@code track} -1 means every track. */
     @Override public void openEdit(int track) {
         if (!session.state.marksValid()) { toast("need_marks"); return; }
@@ -710,6 +824,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
                 panel.busy = false;
                 if (pg != null) pg.dismiss();
                 if (err != null && !err.isEmpty()) toastText(Strings.get("failed", err));
+                panel.refreshSelection();
                 panel.invalidate();
                 saveSoon();
             });

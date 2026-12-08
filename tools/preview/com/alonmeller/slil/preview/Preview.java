@@ -39,10 +39,14 @@ public final class Preview {
         st.tracks[1].pan = -0.4f; st.tracks[2].pan = 0.5f; st.tracks[2].echo = 0.45f; st.tracks[0].comp = 0.3f;
         st.tracks[1].lo = 0.35f; st.tracks[2].hi = 0.25f; st.tracks[1].level = 0.62f;
         st.zoom = 1500; st.markA = 4 * SR; st.markB = 9 * SR; st.loop = true;
+        st.tracks[0].splits = new long[] {6 * SR, 13 * SR};
+        st.tracks[1].splits = new long[] {(long) (3.5 * SR), 10 * SR};
+        st.tracks[2].splits = new long[] {8 * SR};
         e.locate(5 * SR + 12000);
 
         Panel p = new Panel(e, new NoHost());
         p.inputName = "PHONE MIC";
+        p.select(1, (long) (3.5 * SR), 10 * SR);
         shot(p, out, "phone-tracks", 1080, 2130, 3f);
         p.tab = 1;
         shot(p, out, "phone-master", 1080, 2130, 3f);
@@ -114,6 +118,7 @@ public final class Preview {
         @Override public void openInputMenu() { }
         @Override public void editTempo() { }
         @Override public void openEdit(int track) { }
+        @Override public void openRegion(int track, long frame) { }
         @Override public void toast(String key) { }
         @Override public void haptic() { }
     }

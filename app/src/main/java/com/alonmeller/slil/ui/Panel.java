@@ -29,6 +29,8 @@ public final class Panel extends Ui {
         void editTempo();
         /** Open the editing menu for the stretch between the marks; -1 means every track. */
         void openEdit(int track);
+        /** Open the menu for the region of {@code track} at {@code frame}. */
+        void openRegion(int track, long frame);
         /** Shows a short message; {@code key} is a {@link Strings} key. */
         void toast(String key);
         void haptic();
@@ -47,6 +49,9 @@ public final class Panel extends Ui {
     public boolean canUndo, canRedo;
     /** True while a long operation (merge, export, undo) has the tape. */
     public boolean busy;
+    /** The region the finger last landed on: its track, or -1 for none. */
+    public int selTrack = -1;
+    public long selFrom, selTo;
 
     private final double[] taps = new double[5];
     private int tapCount;
@@ -61,6 +66,28 @@ public final class Panel extends Ui {
 
     public Session session() { return engine.session(); }
     public SessionState st() { return engine.session().state; }
+
+    /** Remembers which region was last touched, so it can be shown picked out. */
+    public void select(int track, long from, long to) {
+        selTrack = track; selFrom = from; selTo = to;
+        invalidate();
+    }
+
+    public void clearSelection() {
+        if (selTrack >= 0) { selTrack = -1; invalidate(); }
+    }
+
+    /** Keeps the shown region in step with a track whose audio has just changed. */
+    public void refreshSelection() {
+        if (selTrack < 0) return;
+        Session s = engine.session();
+        if (s == null || selTrack >= Const.TRACKS || s.tracks[selTrack].frames() == 0) { clearSelection(); return; }
+        long[] r = com.alonmeller.slil.core.model.Regions.at(
+                s.state.tracks[selTrack].splits, s.tracks[selTrack].frames(), selFrom);
+        if (r == null) { clearSelection(); return; }
+        selFrom = r[0]; selTo = r[1];
+        invalidate();
+    }
 
     /** Call after any change to the session's settings: it will be saved, and the panel redrawn. */
     public void changed() {
@@ -777,7 +804,8 @@ public final class Panel extends Ui {
     /** The head of a channel strip: number and name. Tap for the track's menu. */
     private final class StripHead extends Widget {
         private final int t;
-        private boolean pressed;
+        private boolean pressed, opened;
+        private double downAt;
         StripHead(int t) { this.t = t; }
         @Override public void draw(Gfx g, Ui ui) {
             Theme th = ui.theme;
@@ -789,10 +817,17 @@ public final class Panel extends Ui {
             float tx = x + 2 * u + b + 5 * u;
             g.text(Ui.fit(g, nm, x + w - tx - 2 * u, 9.5f * u, Gfx.MEDIUM), tx, y + h / 2, 9.5f * u, th.inkSoft, Gfx.LEFT, Gfx.MEDIUM);
         }
-        @Override public boolean down(Ui ui, int id, float px, float py) { pressed = true; return true; }
+        @Override public boolean down(Ui ui, int id, float px, float py) {
+            pressed = true; downAt = ui.time; opened = false;
+            return true;
+        }
+        @Override public void tick(Ui ui, float dt) {
+            // A long press opens the track's menu too, the way it does on a region.
+            if (pressed && !opened && ui.time - downAt > 0.5) { opened = true; host.openTrackMenu(t); }
+        }
         @Override public void up(Ui ui, int id, float px, float py, boolean cancelled) {
             pressed = false;
-            if (!cancelled && contains(px, py)) host.openTrackMenu(t);
+            if (!cancelled && !opened && contains(px, py)) host.openTrackMenu(t);
         }
     }
 

@@ -4,6 +4,7 @@ import com.alonmeller.slil.core.Const;
 import com.alonmeller.slil.core.dsp.Sinc;
 import com.alonmeller.slil.core.io.TapeFile;
 import com.alonmeller.slil.core.io.TapeIo;
+import com.alonmeller.slil.core.model.Regions;
 import com.alonmeller.slil.core.model.Session;
 import com.alonmeller.slil.core.model.Track;
 
@@ -61,6 +62,7 @@ final class RecWriter {
         long nextK;                      // next tape frame the resampler will produce
         final ArrayList<double[]> segs = new ArrayList<>();   // {input start index, frames, tape start, speed}
         final ArrayList<long[]> saved = new ArrayList<>();    // tape ranges already saved for undo
+        long takeFrom = -1, takeTo = -1;                      // what this take covered, for its region
     }
 
     RecWriter(RecQueue queue, UndoStack undo, Events events) {
@@ -106,7 +108,9 @@ final class RecWriter {
                 for (int t = 0; t < Const.TRACKS; t++) {
                     Tr tr = trs[t];
                     tr.inRun = false; tr.resampling = false; tr.segs.clear(); tr.saved.clear();
+                    tr.takeFrom = -1; tr.takeTo = -1;
                     action.lenBefore[t] = s.tracks[t].frames();
+                    action.splitsOther[t] = s.state.tracks[t].splits.clone();
                 }
                 break;
             case RecBlock.DATA:
@@ -127,6 +131,18 @@ final class RecWriter {
                         s.tracks[t].tape.flushHeader();
                     }
                     boolean recorded = wroteAny && !action.isEmpty();
+                    // What was just put down becomes a region of its own.
+                    if (recorded) {
+                        for (int t = 0; t < Const.TRACKS; t++) {
+                            Tr tr = trs[t];
+                            if (tr.takeFrom < 0) continue;
+                            long len = s.tracks[t].frames();
+                            long[] sp = s.state.tracks[t].splits;
+                            sp = Regions.add(sp, len, tr.takeFrom);
+                            sp = Regions.add(sp, len, tr.takeTo);
+                            s.state.tracks[t].splits = sp;
+                        }
+                    }
                     if (recorded) undo.push(action); else action.dispose();
                     action = null;
                     if (recorded) s.markDirty();
@@ -229,6 +245,8 @@ final class RecWriter {
         io.write(tape, k, out, 0, n);
         tr.runFrames += n;
         tr.lastEnd = k + n;
+        if (tr.takeFrom < 0 || k < tr.takeFrom) tr.takeFrom = k;
+        if (k + n > tr.takeTo) tr.takeTo = k + n;
         wroteAny = true;
         track.peaks.update(tape, io, k, k + n, peakScratch);
     }

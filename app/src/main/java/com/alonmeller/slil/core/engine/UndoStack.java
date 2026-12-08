@@ -23,7 +23,8 @@ import java.util.List;
 public final class UndoStack {
     /** What kind of thing was done; the app shows a matching label. */
     public static final int RECORD = 1, CLEAR = 2, MERGE = 3, IMPORT = 4, REVERSE = 5, ERASE = 6,
-            CUT = 7, TRIM = 8, DUPLICATE = 9, INSERT = 10;
+            CUT = 7, TRIM = 8, DUPLICATE = 9, INSERT = 10,
+            SPLIT = 11, JOIN = 12, FX = 13, PASTE = 14;
 
     public abstract static class Action {
         public final int kind;
@@ -112,6 +113,8 @@ public final class UndoStack {
         /** Each entry: track, first frame, frame count, position in the side file. */
         private final List<long[]> regions = new ArrayList<>();
         final long[] lenBefore = new long[Const.TRACKS], lenAfter = new long[Const.TRACKS];
+        /** Where each track was cut into regions before the take; swapped with it. */
+        final long[][] splitsOther = new long[Const.TRACKS][];
         private final long[] tailAt = new long[Const.TRACKS];
         private boolean applied = true;
         private final ByteBuffer bb = ByteBuffer.allocateDirect(8192 * 4).order(ByteOrder.LITTLE_ENDIAN);
@@ -213,7 +216,14 @@ public final class UndoStack {
                 }
                 for (long[] r : regions) exchange(s.tracks[(int) r[0]], io, r[1], r[2], r[3], scratch);
             }
-            for (int t = 0; t < Const.TRACKS; t++) s.tracks[t].tape.flushHeader();
+            for (int t = 0; t < Const.TRACKS; t++) {
+                s.tracks[t].tape.flushHeader();
+                if (splitsOther[t] != null) {
+                    long[] now = s.state.tracks[t].splits;
+                    s.state.tracks[t].splits = splitsOther[t];
+                    splitsOther[t] = now;
+                }
+            }
             applied = !applied;
         }
 

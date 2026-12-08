@@ -49,7 +49,10 @@ public final class TapeChar {
         public boolean bypass() { return amount0 == 0 && amount1 == 0; }
     }
 
-    public void process(float[] buf, int n, Wobble wob, double fs) {
+    public void process(float[] buf, int n, Wobble wob, double fs) { process(buf, 0, n, wob, fs); }
+
+    /** Treats {@code n} frames starting at {@code off}. */
+    public void process(float[] buf, int off, int n, Wobble wob, double fs) {
         if (wob.bypass()) {
             if (active) reset();
             return;
@@ -65,7 +68,7 @@ public final class TapeChar {
         float lp = lpState;
         for (int i = 0; i < n; i++) {
             float t = (i + 1) * inv;
-            line[w] = buf[i];
+            line[w] = buf[off + i];
             float rp = w - dl[i];
             int ri = (int) Math.floor(rp);
             float fr = rp - ri;
@@ -75,7 +78,7 @@ public final class TapeChar {
             float drive = drive0 + (drive1 - drive0) * t;
             x = Sat.soft(x * drive) * (out0 + (out1 - out0) * t);
             lp += (k0 + (k1 - k0) * t) * (x - lp);
-            buf[i] = lp;
+            buf[off + i] = lp;
         }
         lpState = Math.abs(lp) < 1e-20f ? 0 : lp;
     }

@@ -65,6 +65,10 @@ public final class Strings {
         put("kind_8", "trim", "השארת הקטע");
         put("kind_9", "duplicate", "הכפלה");
         put("kind_10", "insert silence", "הוספת שקט");
+        put("kind_11", "split", "פיצול");
+        put("kind_12", "join", "איחוד");
+        put("kind_13", "effect", "אפקט");
+        put("kind_14", "paste", "הדבקה");
 
         // Editing between the marks
         put("menu_edit", "Edit between A and B…", "עריכה בין A ל-B…");
@@ -78,6 +82,37 @@ public final class Strings {
         put("edit_only_track", "Only track %d", "רק ערוץ %d");
         put("edit_one_note", "On this track alone. The other three keep their timing.", "על הערוץ הזה בלבד. שלושת האחרים לא זזים.");
         put("edit_all_note", "On all four tracks at once, so they stay in step.", "על ארבעת הערוצים יחד, כדי שיישארו מסונכרנים.");
+        // Regions
+        put("region_title", "Track %d \u00B7 region %d of %d", "ערוץ %d \u00B7 קטע %d מתוך %d");
+        put("region_span", "%s \u2013 %s   (%s)", "%s \u2013 %s   (%s)");
+        put("region_empty", "This track has nothing on it yet.", "אין עדיין שום דבר בערוץ הזה.");
+        put("region_mark", "Put A and B around it", "סימון A ו-B סביב הקטע");
+        put("region_play", "Play from its start", "ניגון מתחילת הקטע");
+        put("region_split", "Split here", "פיצול כאן");
+        put("region_join", "Join to the next region", "איחוד עם הקטע הבא");
+        put("region_fade_in", "Fade in\u2026", "פתיחה הדרגתית (fade in)\u2026");
+        put("region_fade_out", "Fade out\u2026", "סגירה הדרגתית (fade out)\u2026");
+        put("region_gain", "Level\u2026", "עוצמה\u2026");
+        put("region_normalize", "Normalise", "נרמול");
+        put("region_reverse", "Reverse", "היפוך");
+        put("region_silence", "Silence it", "השתקה");
+        put("region_wear", "Print tape wear", "הטבעת שחיקת טייפ");
+        put("region_echo", "Print the echo", "הטבעת האקו");
+        put("region_copy", "Copy", "העתקה");
+        put("region_cut", "Cut it out and close the gap", "גזירה וסגירת הרווח");
+        put("region_duplicate", "Duplicate it", "שכפול");
+        put("region_paste_over", "Paste here, over what is there", "הדבקה כאן, במקום מה שיש");
+        put("region_paste_insert", "Paste here and push the rest along", "הדבקה כאן ודחיפת ההמשך");
+        put("region_copied", "Copied %s", "הועתק: %s");
+        put("region_nothing_copied", "Nothing has been copied yet.", "עדיין לא הועתק שום דבר.");
+        put("region_track_menu", "Track menu\u2026", "תפריט הערוץ\u2026");
+        put("region_all_tracks", "Edit all tracks between A and B\u2026", "עריכת כל הערוצים בין A ל-B\u2026");
+        put("region_cannot_split", "Too close to the edge of the region to split there.", "קרוב מדי לקצה הקטע כדי לפצל שם.");
+        put("region_no_join", "This is the last region on the track.", "זה הקטע האחרון בערוץ.");
+        put("fade_len_title", "How long?", "באיזה אורך?");
+        put("fade_whole", "The whole region", "כל הקטע");
+        put("gain_title", "Change the level by", "שינוי עוצמה ב-");
+
         put("edit_hint", "Set A and B, then hold the tape window \u2014 or use the menu.", "הצב A ו-B, ואז לחיצה ארוכה על חלון הטייפ \u2014 או דרך התפריט.");
 
         // Main menu

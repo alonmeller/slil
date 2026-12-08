@@ -3,6 +3,7 @@ package com.alonmeller.slil.ui;
 import com.alonmeller.slil.core.Const;
 import com.alonmeller.slil.core.engine.Engine;
 import com.alonmeller.slil.core.io.PeakData;
+import com.alonmeller.slil.core.model.Regions;
 import com.alonmeller.slil.core.model.Session;
 import com.alonmeller.slil.core.model.SessionState;
 
@@ -23,6 +24,7 @@ public class Timeline extends Widget {
     private int p1 = -1, p2 = -1;
     private float p1x, p2x, startX, travel, grabOff;
     private double startPos, pinchZoom, lastTap = -10, zoomBeforeFit = -1, downAt;
+    private float downY;
     private float pinchDist;
     private boolean inRuler;
     private float[] pts = new float[4096];
@@ -30,11 +32,35 @@ public class Timeline extends Widget {
     public Timeline(Panel p) { this.p = p; }
 
     @Override public void tick(Ui ui, float dt) {
-        // Resting a finger on the tracks opens the editing menu for A to B.
+        // Resting a finger on a track opens the menu for the region under it.
         if (mode == SCRUB && !inRuler && p1 >= 0 && travel <= 6 * ui.u && ui.time - downAt > HOLD) {
             mode = DEAD;
-            p.host.openEdit(-1);
+            int t = laneAt(ui, downY);
+            long f = (long) Math.max(0, frameAt(ui, p1x));
+            if (t >= 0) {
+                pick(ui, t, f);
+                p.host.openRegion(t, f);
+            } else {
+                p.host.openEdit(-1);
+            }
         }
+    }
+
+    /** Which track's lane a point falls in, or -1 for the ruler. */
+    private int laneAt(Ui ui, float py) {
+        float rh = rulerH(ui);
+        if (py < y + rh) return -1;
+        int t = (int) ((py - y - rh) / ((h - rh) / Const.TRACKS));
+        return t < 0 ? -1 : Math.min(Const.TRACKS - 1, t);
+    }
+
+    /** Marks the region under a point as the one being worked on. */
+    private void pick(Ui ui, int track, long frame) {
+        Session s = p.session();
+        long len = s.tracks[track].frames();
+        if (len == 0) { p.clearSelection(); return; }
+        long[] r = Regions.at(p.st().tracks[track].splits, len, frame);
+        if (r != null) p.select(track, r[0], r[1]);
     }
 
     private float rulerH(Ui ui) { return 20 * ui.u; }
@@ -73,6 +99,25 @@ public class Timeline extends Widget {
             int col = heard ? th.track[t] : Theme.alpha(th.track[t], 90);
             PeakData pk = s.tracks[t].peaks;
             long len = pk.frames();
+            // Where this track is cut into regions, and which one was last touched.
+            if (len > 0) {
+                long[] splits = Regions.inside(st.tracks[t].splits, len);
+                boolean picked = p.selTrack == t;
+                if (picked) {
+                    float ra = xOf(ui, p.selFrom), rb = xOf(ui, p.selTo);
+                    if (rb > x && ra < x + w) {
+                        float l = Math.max(x, ra), r = Math.min(x + w, rb);
+                        g.fillRect(l, ly + 1, r, ly + laneH, Theme.alpha(th.track[t], 44));
+                        if (ra > x) g.fillRect(ra, ly + 1, ra + Math.max(1, 1.4f * u), ly + laneH, th.track[t]);
+                        if (rb < x + w) g.fillRect(rb - Math.max(1, 1.4f * u), ly + 1, rb, ly + laneH, th.track[t]);
+                    }
+                }
+                for (long sp : splits) {
+                    float bx = xOf(ui, sp);
+                    if (bx <= x || bx >= x + w) continue;
+                    g.fillRect(bx, ly + 2 * u, bx + Math.max(1, 0.8f * u), ly + laneH - 2 * u, Theme.alpha(th.screenInk, 110));
+                }
+            }
             int n = 0;
             float amp = laneH / 2 - 2 * u;
             for (float px = x; px < x + w && len > 0; px += step) {
@@ -208,7 +253,7 @@ public class Timeline extends Widget {
     @Override public boolean down(Ui ui, int id, float px, float py) {
         SessionState st = p.st();
         if (p1 < 0) {
-            p1 = id; p1x = px; startX = px; travel = 0; downAt = ui.time;
+            p1 = id; p1x = px; startX = px; travel = 0; downAt = ui.time; downY = py;
             startPos = Math.max(0, p.engine.position());
             inRuler = py < y + rulerH(ui) + 10 * ui.u;
             mode = SCRUB;
@@ -285,6 +330,8 @@ public class Timeline extends Widget {
             toggleFit(ui);
         } else {
             lastTap = ui.time;
+            int t = laneAt(ui, py);
+            if (t >= 0) pick(ui, t, (long) Math.max(0, frameAt(ui, px)));
         }
     }
 

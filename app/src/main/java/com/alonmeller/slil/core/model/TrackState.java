@@ -2,7 +2,9 @@ package com.alonmeller.slil.core.model;
 
 import com.alonmeller.slil.core.io.Json;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** The channel strip settings of one track. */
@@ -19,6 +21,8 @@ public final class TrackState {
     public volatile boolean mute, solo, arm;
     /** Which input channel this track records (0 = first). */
     public volatile int input;
+    /** Where the track is cut into regions, in frames. */
+    public volatile long[] splits = new long[0];
 
     /** Back to a neutral strip; the name, the arm switch and the input stay. */
     public void resetStrip() {
@@ -30,6 +34,9 @@ public final class TrackState {
         m.put("name", name); m.put("level", level); m.put("pan", pan); m.put("hi", hi); m.put("lo", lo);
         m.put("comp", comp); m.put("echo", echo); m.put("mute", mute); m.put("solo", solo);
         m.put("arm", arm); m.put("input", input);
+        List<Object> sp = new ArrayList<>();
+        for (long v : splits) sp.add((double) v);
+        m.put("splits", sp);
         return m;
     }
 
@@ -45,6 +52,18 @@ public final class TrackState {
         solo = Json.bool(m, "solo", false);
         arm = Json.bool(m, "arm", false);
         input = (int) Math.max(0, Math.min(31, Json.num(m, "input", 0)));
+        Object sp = m.get("splits");
+        if (sp instanceof List) {
+            List<?> l = (List<?>) sp;
+            List<Long> out = new ArrayList<>();
+            for (Object o : l) if (o instanceof Number) out.add((long) ((Number) o).doubleValue());
+            long[] a = new long[out.size()];
+            for (int i = 0; i < a.length; i++) a[i] = out.get(i);
+            java.util.Arrays.sort(a);
+            splits = a;
+        } else {
+            splits = new long[0];
+        }
     }
 
     static float clamp(float v, float lo, float hi) { return v != v ? lo : Math.max(lo, Math.min(hi, v)); }
