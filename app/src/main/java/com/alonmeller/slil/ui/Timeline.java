@@ -39,7 +39,8 @@ public class Timeline extends Widget {
     // What the drag in progress would do, shown while the finger is still down.
     private int liveTrack = -1;
     private long liveFrom, liveTo, liveIn, liveOut;
-    private int liveCopies;
+    private int liveCopies, liveInShape, liveOutShape;
+    private float liveDownY;
     private long[] liveFades;
 
     public Timeline(Panel p) { this.p = p; }
@@ -173,10 +174,11 @@ public class Timeline extends Widget {
         if (rb < x || ra > x + w) return;
         float top = ly + 2 * u, bottom = ly + laneH - 1;
 
-        // The fades, drawn as the lines a tape editor draws.
+        // The fades, drawn as the curves they are.
         long fin = Fades.inLen(fades, from, to), fout = Fades.outLen(fades, from, to);
-        if (fin > 0) g.line(ra, bottom, xOf(ui, from + fin), top, 1.4f * u, Theme.alpha(th.screenInk, 170));
-        if (fout > 0) g.line(xOf(ui, to - fout), top, rb, bottom, 1.4f * u, Theme.alpha(th.screenInk, 170));
+        int fc = Theme.alpha(th.screenInk, 170);
+        if (fin > 0) fadeLine(g, ui, fades, from, from + fin, top, bottom, fc);
+        if (fout > 0) fadeLine(g, ui, fades, to - fout, to, top, bottom, fc);
 
         if (ra > x) g.fillRect(ra, ly + 1, ra + Math.max(1, 1.4f * u), ly + laneH, th.track[t]);
         if (rb < x + w) g.fillRect(rb - Math.max(1, 1.4f * u), ly + 1, rb, ly + laneH, th.track[t]);
@@ -193,12 +195,30 @@ public class Timeline extends Widget {
         }
 
         // The handles: two on top for the fades, one below for repeats.
-        float hs = Math.min(9 * u, (rb - ra) / 3f);
+        float hs = Math.min(12 * u, (rb - ra) / 3f);
         if (hs < 4 * u) return;
         int hc = Theme.alpha(th.screenInk, 200);
         g.fillRound(ra, top, ra + hs, top + hs, hs * 0.28f, hc);
         g.fillRound(rb - hs, top, rb, top + hs, hs * 0.28f, hc);
         g.fillRound(rb - hs, bottom - hs, rb, bottom, hs * 0.28f, Theme.alpha(th.track[t], 235));
+    }
+
+    /** The shape of one ramp, drawn across the top of its region. */
+    private void fadeLine(Gfx g, Ui ui, long[] fades, long a, long b, float top, float bottom, int color) {
+        float xa = xOf(ui, a), xb = xOf(ui, b);
+        if (xb < x - 4 || xa > x + w + 4) return;
+        final int steps = 14;
+        float[] seg = new float[steps * 4];
+        float px = xa, py = bottom;
+        int n = 0;
+        for (int i = 1; i <= steps; i++) {
+            double f = a + (b - a) * (i / (double) steps);
+            float gx = xOf(ui, f);
+            float gy = bottom - (bottom - top) * Fades.gainAt(fades, Math.min(f, b - 1));
+            seg[n++] = px; seg[n++] = py; seg[n++] = gx; seg[n++] = gy;
+            px = gx; py = gy;
+        }
+        g.lines(seg, n, 1.4f * ui.u, color);
     }
 
     private static int markColor(Theme th, SessionState st) {
@@ -311,9 +331,9 @@ public class Timeline extends Widget {
         if (p.session().tracks[track].frames() == 0) return IDLE;
         float ra = xOf(ui, p.selFrom), rb = xOf(ui, p.selTo);
         if (rb - ra < 12 * ui.u) return IDLE;
-        float reach = Math.max(10 * ui.u, Math.min(18 * ui.u, (rb - ra) / 3f));
+        float reach = Math.max(14 * ui.u, Math.min(22 * ui.u, (rb - ra) / 3f));
         float ly = laneTop(ui, track), lh = laneH(ui);
-        boolean top = py < ly + lh * 0.45f, bottom = py > ly + lh * 0.55f;
+        boolean top = py < ly + lh * 0.42f, bottom = py > ly + lh * 0.58f;
         if (Math.abs(px - ra) <= reach) return top ? FADE_IN : TRIM_L;
         if (Math.abs(px - rb) <= reach) return top ? FADE_OUT : (bottom ? REPEAT : TRIM_R);
         return IDLE;
@@ -358,7 +378,10 @@ public class Timeline extends Widget {
                     liveFrom = p.selFrom; liveTo = p.selTo;
                     liveIn = Fades.inLen(st.tracks[t].fades, liveFrom, liveTo);
                     liveOut = Fades.outLen(st.tracks[t].fades, liveFrom, liveTo);
+                    liveInShape = Fades.inShape(st.tracks[t].fades, liveFrom, liveTo);
+                    liveOutShape = Fades.outShape(st.tracks[t].fades, liveFrom, liveTo);
                     liveCopies = 0;
+                    liveDownY = py;
                     liveFades = st.tracks[t].fades;
                 }
             }
@@ -409,9 +432,18 @@ public class Timeline extends Widget {
             case FADE_OUT: {
                 long region = p.selTo - p.selFrom;
                 long f = (long) frameAt(ui, px);
-                if (mode == FADE_IN) liveIn = Math.max(0, Math.min(f - p.selFrom, region));
-                else liveOut = Math.max(0, Math.min(p.selTo - f, region));
-                liveFades = Fades.set(st.tracks[liveTrack].fades, p.selFrom, p.selTo, liveIn, liveOut);
+                // Sideways sets how long the fade is; up and down bends its curve.
+                int bend = Math.round((liveDownY - py) / (34 * ui.u) * Fades.SHAPE);
+                bend = Fades.clampShape(bend);
+                if (mode == FADE_IN) {
+                    liveIn = Math.max(0, Math.min(f - p.selFrom, region));
+                    liveInShape = bend;
+                } else {
+                    liveOut = Math.max(0, Math.min(p.selTo - f, region));
+                    liveOutShape = bend;
+                }
+                liveFades = Fades.set(st.tracks[liveTrack].fades, p.selFrom, p.selTo,
+                        liveIn, liveOut, liveInShape, liveOutShape);
                 p.invalidate();
                 break;
             }
@@ -433,7 +465,10 @@ public class Timeline extends Widget {
             case REPEAT: {
                 long n = Math.max(1, p.selTo - p.selFrom);
                 double past = frameAt(ui, px) - p.selTo;
-                liveCopies = (int) Math.max(0, Math.min(16, Math.round(past / n)));
+                // A region is often wider than the screen, so a short pull to the
+                // right is already one copy; every region length beyond adds another.
+                double first = Math.min(n * 0.4, 20 * ui.u * fpp(ui));
+                liveCopies = past < first ? 0 : (int) Math.min(16, 1 + Math.floor((past - first) / n));
                 p.invalidate();
                 break;
             }
@@ -461,7 +496,7 @@ public class Timeline extends Widget {
         switch (was) {
             case FADE_IN:
             case FADE_OUT:
-                p.host.regionFade(liveTrack, p.selFrom, p.selTo, liveIn, liveOut);
+                p.host.regionFade(liveTrack, p.selFrom, p.selTo, liveIn, liveOut, liveInShape, liveOutShape);
                 clearLive();
                 return;
             case TRIM_L:

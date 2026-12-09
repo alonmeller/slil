@@ -72,6 +72,7 @@ public final class Strings {
         put("kind_15", "fade", "פייד");
         put("kind_16", "move", "הזזה");
         put("kind_17", "repeat", "חזרות");
+        put("kind_18", "delete region", "מחיקת קטע");
 
         // Editing between the marks
         put("menu_edit", "Edit between A and B…", "עריכה בין A ל-B…");
@@ -96,9 +97,18 @@ public final class Strings {
         put("region_fade_in", "Fade in\u2026", "פתיחה הדרגתית (fade in)\u2026");
         put("region_fade_out", "Fade out\u2026", "סגירה הדרגתית (fade out)\u2026");
         put("region_fade_clear", "Take the fades off", "ביטול הפייד");
+        put("region_fade_shape", "Fade shape\u2026", "צורת הפייד\u2026");
+        put("shape_title", "How the fade rises", "איך הפייד עולה");
+        put("shape_early", "Comes up at once", "עולה מיד");
+        put("shape_soft", "Comes up early", "עולה מוקדם");
+        put("shape_even", "Even (the usual)", "אחיד (הרגיל)");
+        put("shape_late", "Holds back", "מתאפק");
+        put("shape_very_late", "Arrives late", "מגיע מאוחר");
+        put("shape_hint", "Dragging a fade handle up or down bends it too.", "אפשר גם לגרור את ידית הפייד למעלה ולמטה כדי לכופף אותה.");
         put("region_gain", "Level\u2026", "עוצמה\u2026");
         put("region_normalize", "Normalise", "נרמול");
         put("region_reverse", "Reverse", "היפוך");
+        put("region_delete", "Delete it, leave the gap", "מחיקת הקטע, להשאיר רווח");
         put("region_silence", "Silence it", "השתקה");
         put("region_wear", "Print tape wear", "הטבעת שחיקת טייפ");
         put("region_echo", "Print the echo", "הטבעת האקו");

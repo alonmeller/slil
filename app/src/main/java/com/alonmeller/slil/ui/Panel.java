@@ -32,7 +32,7 @@ public final class Panel extends Ui {
         /** Open the menu for the region of {@code track} at {@code frame}. */
         void openRegion(int track, long frame);
         /** A fade handle was dragged: shape the region's start and end. */
-        void regionFade(int track, long from, long to, long inLen, long outLen);
+        void regionFade(int track, long from, long to, long inLen, long outLen, int inShape, int outShape);
         /** An edge was dragged: the region now runs from {@code newFrom} to {@code newTo}. */
         void regionTrim(int track, long from, long to, long newFrom, long newTo);
         /** The region was dragged somewhere else on its own track. */

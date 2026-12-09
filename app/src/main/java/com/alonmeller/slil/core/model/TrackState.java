@@ -69,16 +69,8 @@ public final class TrackState {
         } else {
             splits = new long[0];
         }
-        fades = longs(m.get("fades"));
-    }
-
-    private static long[] longs(Object o) {
-        if (!(o instanceof List)) return new long[0];
-        List<?> l = (List<?>) o;
-        long[] a = new long[l.size()];
-        int n = 0;
-        for (Object v : l) if (v instanceof Number) a[n++] = (long) ((Number) v).doubleValue();
-        return java.util.Arrays.copyOf(a, n - n % 3);
+        Object fd = m.get("fades");
+        fades = fd instanceof List ? Fades.fromList((List<?>) fd) : new long[0];
     }
 
     static float clamp(float v, float lo, float hi) { return v != v ? lo : Math.max(lo, Math.min(hi, v)); }

@@ -213,7 +213,7 @@ public class RegionTest {
         float[] a = Rig.sine(4 * SR, 300, 0.5);
         rig.fill(0, a);
         Ops.splitAt(rig.e, 0, 2 * SR);
-        Ops.setFade(rig.e, 0, 0, 2 * SR, SR, 0);
+        Ops.setFade(rig.e, 0, 0, 2 * SR, SR, 0, 0, 0);
         // The tape itself is untouched ...
         assertTrue(Rig.maxDiff(a, rig.read(0), 0, a.length) == 0);
         // ... but what comes out of it is shaped.
@@ -230,9 +230,9 @@ public class RegionTest {
         assertEquals(0.5, half / full, 0.08);
 
         // Dragging the handle again only replaces the shape.
-        Ops.setFade(rig.e, 0, 0, 2 * SR, SR / 2, 0);
+        Ops.setFade(rig.e, 0, 0, 2 * SR, SR / 2, 0, 0, 0);
         assertEquals(SR / 2, Fades.inLen(rig.s.state.tracks[0].fades, 0, 2 * SR));
-        Ops.setFade(rig.e, 0, 0, 2 * SR, 0, 0);
+        Ops.setFade(rig.e, 0, 0, 2 * SR, 0, 0, 0, 0);
         assertEquals(0, rig.s.state.tracks[0].fades.length);
         assertTrue(rig.e.undo());
         assertEquals(SR / 2, Fades.inLen(rig.s.state.tracks[0].fades, 0, 2 * SR));
@@ -240,7 +240,7 @@ public class RegionTest {
 
     @Test public void twoFadesShareARegionTooShortForBoth() throws Exception {
         rig.fill(0, Rig.sine(2 * SR, 300, 0.4));
-        Ops.setFade(rig.e, 0, 0, 2 * SR, 2 * SR, 2 * SR);
+        Ops.setFade(rig.e, 0, 0, 2 * SR, 2 * SR, 2 * SR, 0, 0);
         long[] f = rig.s.state.tracks[0].fades;
         assertEquals(SR, Fades.inLen(f, 0, 2 * SR));
         assertEquals(SR, Fades.outLen(f, 0, 2 * SR));
@@ -317,12 +317,77 @@ public class RegionTest {
     @Test public void fadesFollowTheirAudioThroughAnEdit() throws Exception {
         rig.fill(0, Rig.sine(6 * SR, 300, 0.4));
         Ops.splitAt(rig.e, 0, 2 * SR);
-        Ops.setFade(rig.e, 0, 2 * SR, 6 * SR, SR, 0);
+        Ops.setFade(rig.e, 0, 2 * SR, 6 * SR, SR, 0, 0, 0);
         assertEquals(SR, Fades.inLen(rig.s.state.tracks[0].fades, 2 * SR, 6 * SR));
         Ops.cutRange(rig.e, new int[] {0}, 0, SR, null);
         assertEquals("the fade moved with its region", SR, Fades.inLen(rig.s.state.tracks[0].fades, SR, 5 * SR));
         assertTrue(rig.e.undo());
         assertEquals(SR, Fades.inLen(rig.s.state.tracks[0].fades, 2 * SR, 6 * SR));
+    }
+
+    @Test public void deletingARegionLeavesTheGapItFilled() throws Exception {
+        float[] a = Rig.signal(6 * SR);
+        rig.fill(0, a);
+        Ops.splitAt(rig.e, 0, 2 * SR);
+        Ops.splitAt(rig.e, 0, 4 * SR);
+        long[] r = Ops.regionAt(rig.s, 0, 3 * SR);
+        Ops.deleteRegion(rig.e, 0, r[0], r[1], null);
+        float[] got = rig.read(0);
+        assertEquals("nothing else moves", 6 * SR, got.length);
+        assertTrue("the region is gone", Rig.rms(got, 2 * SR + 300, 4 * SR - 300) == 0);
+        assertTrue(Rig.maxDiff(a, got, 0, 2 * SR - 300) == 0);
+        assertTrue(Rig.maxDiff(a, got, 4 * SR + 300, 6 * SR) == 0);
+        assertEquals("its boundaries stay, so the gap is a region of its own",
+                3, Regions.count(rig.s.state.tracks[0].splits, 6 * SR));
+        for (int i = 2 * SR - 400; i < 2 * SR + 400; i++) {
+            assertTrue("click at " + i, Math.abs(got[i] - got[i - 1]) < 0.12);
+        }
+        assertTrue(rig.e.undo());
+        assertTrue(Rig.maxDiff(a, rig.read(0), 0, a.length) == 0);
+    }
+
+    @Test public void aFadeCanBeBentEitherWay() throws Exception {
+        rig.fill(0, Rig.sine(4 * SR, 300, 0.5));
+        // The even curve is half way up at the half way point.
+        Ops.setFade(rig.e, 0, 0, 4 * SR, 2 * SR, 0, 0, 0);
+        assertEquals(0.5f, Fades.gainAt(rig.s.state.tracks[0].fades, SR), 0.02);
+
+        // Bent one way it comes up sooner, the other way it holds back.
+        Ops.setFade(rig.e, 0, 0, 4 * SR, 2 * SR, 0, 80, 0);
+        float early = Fades.gainAt(rig.s.state.tracks[0].fades, SR);
+        Ops.setFade(rig.e, 0, 0, 4 * SR, 2 * SR, 0, -80, 0);
+        float late = Fades.gainAt(rig.s.state.tracks[0].fades, SR);
+        assertTrue("sooner: " + early, early > 0.7);
+        assertTrue("later: " + late, late < 0.3);
+
+        // However it is bent, it still starts at silence and ends at full.
+        for (int shape : new int[] {-100, -40, 0, 40, 100}) {
+            assertEquals(0f, Fades.curve(0, shape), 0);
+            assertEquals(1f, Fades.curve(1, shape), 0);
+            float prev = 0;
+            for (int i = 1; i <= 50; i++) {
+                float g = Fades.curve(i / 50.0, shape);
+                assertTrue("rises all the way, shape " + shape, g >= prev - 1e-6);
+                prev = g;
+            }
+        }
+    }
+
+    @Test public void theOlderFadeFormatStillLoads() throws Exception {
+        // Sessions written before fades could be bent stored threes.
+        java.util.List<Object> old = new java.util.ArrayList<>();
+        old.add(1000.0); old.add(500.0); old.add(1.0);
+        old.add(8000.0); old.add(400.0); old.add(-1.0);
+        long[] f = Fades.fromList(old);
+        assertEquals(8, f.length);
+        assertEquals(1000, f[0]);
+        assertEquals(500, f[1]);
+        assertEquals(1, f[2]);
+        assertEquals("with no bend", 0, f[3]);
+        assertEquals(8000, f[4]);
+        assertEquals(-1, f[6]);
+        assertEquals(0f, Fades.gainAt(f, 1000), 1e-6);
+        assertEquals(1f, Fades.gainAt(f, 1500), 1e-6);
     }
 
     @Test public void recordingLeavesTheTakeAsItsOwnRegion() throws Exception {

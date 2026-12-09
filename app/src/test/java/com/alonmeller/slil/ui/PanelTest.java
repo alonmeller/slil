@@ -35,7 +35,10 @@ public class PanelTest implements Panel.Host {
     @Override public void editTempo() { calls.add("tempo"); }
     @Override public void openEdit(int track) { calls.add("edit" + track); }
     @Override public void openRegion(int track, long frame) { calls.add("region" + track + "@" + frame); }
-    @Override public void regionFade(int t, long a, long b, long i, long o) { calls.add("fade" + t + ":" + i + ":" + o); }
+    @Override public void regionFade(int t, long a, long b, long i, long o, int si, int so) {
+        calls.add("fade" + t + ":" + i + ":" + o);
+        calls.add("shape" + t + ":" + si + ":" + so);
+    }
     @Override public void regionTrim(int t, long a, long b, long f, long e) { calls.add("trim" + t + ":" + f + ":" + e); }
     @Override public void regionMove(int t, long a, long b, long s) { calls.add("move" + t + ":" + s); }
     @Override public void regionRepeat(int t, long a, long b, int c) { calls.add("repeat" + t + ":" + c); }
@@ -511,6 +514,50 @@ public class PanelTest implements Panel.Host {
         dragTo(frameX(tl, 19 * SR), lowY, 6);
         release(frameX(tl, 19 * SR), lowY);
         assertCall("repeat1:2");
+    }
+
+    @Test public void ashortPullOnTheRepeatHandleIsAlreadyOneCopy() {
+        // A region is often wider than the screen, so asking for a full region
+        // length of drag would put the first copy out of reach.
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 10 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        float laneH = (tl.h - 20 * panel.u) / 4;
+        float laneTop = tl.y + 20 * panel.u + laneH;
+        float mid = laneY(tl, 1);
+        press(frameX(tl, 6 * SR), mid);
+        release(frameX(tl, 6 * SR), mid);
+        calls.clear();
+
+        float lowY = laneTop + laneH * 0.8f;
+        float at = frameX(tl, 10 * SR);
+        press(at, lowY);
+        dragTo(at + 70, lowY, 6);
+        release(at + 70, lowY);
+        assertCall("repeat1:1");
+    }
+
+    @Test public void draggingAFadeHandleUpAndDownBendsIt() {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        float laneH = (tl.h - 20 * panel.u) / 4;
+        float laneTop = tl.y + 20 * panel.u + laneH;
+        float topY = laneTop + laneH * 0.2f;
+        press(frameX(tl, 6 * SR), laneY(tl, 1));
+        release(frameX(tl, 6 * SR), laneY(tl, 1));
+        calls.clear();
+
+        // Sideways still sets the length; upwards bends the curve.
+        press(frameX(tl, 4 * SR), topY);
+        dragTo(frameX(tl, 5 * SR), topY - 34 * panel.u, 6);
+        release(frameX(tl, 5 * SR), topY - 34 * panel.u);
+        assertCall("fade1:" + SR + ":0");
+        String shape = null;
+        for (String c : calls) if (c.startsWith("shape1:")) shape = c;
+        assertEquals("shape1:100:0", shape);
     }
 
     @Test public void theEdgesShortenAndLengthenARegion() {

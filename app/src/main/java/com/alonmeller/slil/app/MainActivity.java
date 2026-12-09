@@ -27,6 +27,7 @@ import com.alonmeller.slil.core.engine.RegionFx;
 import com.alonmeller.slil.core.engine.UndoStack;
 import com.alonmeller.slil.core.io.WavWriter;
 import com.alonmeller.slil.core.model.Session;
+import com.alonmeller.slil.core.model.Fades;
 import com.alonmeller.slil.core.model.Regions;
 import com.alonmeller.slil.core.model.SessionStore;
 import com.alonmeller.slil.core.model.TrackState;
@@ -456,17 +457,21 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         add(items, acts, Strings.get("region_join"), () -> runJob(null, pg -> {
             if (!Ops.joinAt(engine, track, from)) main.post(() -> toast("region_no_join"));
         }));
+        add(items, acts, Strings.get("region_delete"), () ->
+                runJob(null, pg -> Ops.deleteRegion(engine, track, from, to, pg)));
+        add(items, acts, Strings.get("region_cut"), () ->
+                runJob(Strings.get("working"), pg -> Ops.cutRange(engine, new int[] {track}, from, to, pg)));
         add(items, acts, Strings.get("region_fade_in"), () -> askFade(track, from, to, true));
         add(items, acts, Strings.get("region_fade_out"), () -> askFade(track, from, to, false));
-        if (com.alonmeller.slil.core.model.Fades.inLen(session.state.tracks[track].fades, from, to) > 0
-                || com.alonmeller.slil.core.model.Fades.outLen(session.state.tracks[track].fades, from, to) > 0) {
-            add(items, acts, Strings.get("region_fade_clear"), () -> regionFade(track, from, to, 0, 0));
+        long[] fd = session.state.tracks[track].fades;
+        if (Fades.inLen(fd, from, to) > 0 || Fades.outLen(fd, from, to) > 0) {
+            add(items, acts, Strings.get("region_fade_shape"), () -> askFadeShape(track, from, to));
+            add(items, acts, Strings.get("region_fade_clear"), () -> regionFade(track, from, to, 0, 0, 0, 0));
         }
         add(items, acts, Strings.get("region_gain"), () -> askGain(track, from, to));
         add(items, acts, Strings.get("region_normalize"), () -> fx(track, from, to, RegionFx.normalize()));
         add(items, acts, Strings.get("region_reverse"), () ->
                 runJob(Strings.get("working"), pg -> Ops.reverseRegion(engine, track, from, to, pg)));
-        add(items, acts, Strings.get("region_silence"), () -> fx(track, from, to, RegionFx.silence()));
         add(items, acts, Strings.get("region_wear"), () ->
                 fx(track, from, to, RegionFx.wear(Math.max(0.5f, session.state.tape))));
         add(items, acts, Strings.get("region_echo"), () -> fx(track, from, to, RegionFx.echo(session.state)));
@@ -474,8 +479,6 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
             long n = Ops.copyRegion(session, track, from, to, clipFile());
             main.post(() -> toastText(Strings.get("region_copied", Timeline.clock(n / (double) Const.SR, true))));
         }));
-        add(items, acts, Strings.get("region_cut"), () ->
-                runJob(Strings.get("working"), pg -> Ops.cutRange(engine, new int[] {track}, from, to, pg)));
         add(items, acts, Strings.get("region_duplicate"), () ->
                 runJob(Strings.get("working"), pg -> Ops.duplicateRange(engine, new int[] {track}, from, to, pg)));
         if (hasClip()) {
@@ -497,9 +500,9 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         Dialogs.menu(this, title, note, items, i -> acts.get(i).run());
     }
 
-    @Override public void regionFade(int track, long from, long to, long inLen, long outLen) {
+    @Override public void regionFade(int track, long from, long to, long inLen, long outLen, int inShape, int outShape) {
         // Nothing is written to the tape, so this can happen while the tape rolls.
-        Ops.setFade(engine, track, from, to, inLen, outLen);
+        Ops.setFade(engine, track, from, to, inLen, outLen, inShape, outShape);
         saveSoon();
         panel.invalidate();
     }
@@ -534,18 +537,37 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         List<String> items = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
         long region = to - from;
-        long other = in
-                ? com.alonmeller.slil.core.model.Fades.outLen(session.state.tracks[track].fades, from, to)
-                : com.alonmeller.slil.core.model.Fades.inLen(session.state.tracks[track].fades, from, to);
+        long[] fd = session.state.tracks[track].fades;
+        final long other = in ? Fades.outLen(fd, from, to) : Fades.inLen(fd, from, to);
+        final int shapeIn = Fades.inShape(fd, from, to), shapeOut = Fades.outShape(fd, from, to);
         for (double sec : FADE_SECONDS) {
             final long n = (long) (sec * Const.SR);
             if (n > region) break;
-            add(items, acts, secs(sec), () -> regionFade(track, from, to, in ? n : other, in ? other : n));
+            add(items, acts, secs(sec), () ->
+                    regionFade(track, from, to, in ? n : other, in ? other : n, shapeIn, shapeOut));
         }
         final long half = region / 2;
-        add(items, acts, Strings.get("fade_whole"), () -> regionFade(track, from, to, in ? half : other, in ? other : half));
+        add(items, acts, Strings.get("fade_whole"), () ->
+                regionFade(track, from, to, in ? half : other, in ? other : half, shapeIn, shapeOut));
         Dialogs.menu(this, Strings.get(in ? "region_fade_in" : "region_fade_out").replace("\u2026", ""),
                 Strings.get("fade_len_title"), items, i -> acts.get(i).run());
+    }
+
+    private static final int[] SHAPES = {80, 40, 0, -40, -80};
+    private static final String[] SHAPE_NAMES = {"shape_early", "shape_soft", "shape_even", "shape_late", "shape_very_late"};
+
+    /** How the fade rises, for when a finger is not precise enough. */
+    private void askFadeShape(int track, long from, long to) {
+        long[] fd = session.state.tracks[track].fades;
+        final long inLen = Fades.inLen(fd, from, to), outLen = Fades.outLen(fd, from, to);
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        for (int i = 0; i < SHAPES.length; i++) {
+            final int shape = SHAPES[i];
+            add(items, acts, Strings.get(SHAPE_NAMES[i]), () ->
+                    regionFade(track, from, to, inLen, outLen, shape, shape));
+        }
+        Dialogs.menu(this, Strings.get("shape_title"), Strings.get("shape_hint"), items, i -> acts.get(i).run());
     }
 
     private static String secs(double sec) {

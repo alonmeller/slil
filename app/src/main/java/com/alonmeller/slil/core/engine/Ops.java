@@ -574,15 +574,42 @@ public final class Ops {
      * Sets a region's fades. Nothing is written to the tape: the shape is kept
      * beside it, so a fade handle can be dragged back and forth freely.
      */
-    public static void setFade(Engine e, int track, long from, long to, long inLen, long outLen) {
+    public static void setFade(Engine e, int track, long from, long to, long inLen, long outLen,
+                               int inShape, int outShape) {
         Session s = e.session();
         if (s == null) return;
         String before = s.state.toJson();
-        long[] next = Fades.set(s.state.tracks[track].fades, from, to, inLen, outLen);
+        long[] next = Fades.set(s.state.tracks[track].fades, from, to, inLen, outLen, inShape, outShape);
         if (java.util.Arrays.equals(next, s.state.tracks[track].fades)) return;
         s.state.tracks[track].fades = next;
         e.undoStack().push(new UndoStack.FileAction(UndoStack.FADE, new int[0], new File[0], before));
         s.markDirty();
+    }
+
+    /** Deletes a region, leaving the gap it filled: what is around it does not move. */
+    public static void deleteRegion(Engine e, int track, long from, long to, Progress pg) throws IOException {
+        exclusive(e);
+        try {
+            Session s = e.session();
+            long len = s.tracks[track].frames();
+            from = Math.max(0, from);
+            to = Math.min(len, to);
+            if (to <= from) return;
+            String before = s.state.toJson();
+            File f = e.undoStack().newFile(".new");
+            Files.copy(s.trackFile(track).toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try (TapeFile dst = TapeFile.open(f)) {
+                silence(dst, from, to, pg);
+            } catch (IOException | RuntimeException ex) {
+                f.delete();
+                throw ex;
+            }
+            long[] fd = Fades.without(s.state.tracks[track].fades, from, to);
+            replace(e, UndoStack.DELETE, new int[] {track}, new File[] {f}, before);
+            s.state.tracks[track].fades = fd;
+        } finally {
+            e.endExclusive();
+        }
     }
 
     /**

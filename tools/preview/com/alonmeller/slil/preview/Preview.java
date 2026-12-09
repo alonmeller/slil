@@ -121,7 +121,7 @@ public final class Preview {
         @Override public void editTempo() { }
         @Override public void openEdit(int track) { }
         @Override public void openRegion(int track, long frame) { }
-        @Override public void regionFade(int t, long a, long b, long i, long o) { }
+        @Override public void regionFade(int t, long a, long b, long i, long o, int si, int so) { }
         @Override public void regionTrim(int t, long a, long b, long f, long e) { }
         @Override public void regionMove(int t, long a, long b, long s) { }
         @Override public void regionRepeat(int t, long a, long b, int c) { }
