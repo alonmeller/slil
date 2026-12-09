@@ -127,6 +127,61 @@ public final class Strings {
         put("fade_whole", "The whole region", "כל הקטע");
         put("gain_title", "Change the level by", "שינוי עוצמה ב-");
 
+        // Commands, as the action list and the shortcut hints show them
+        put("actions_title", "What can be done", "מה אפשר לעשות");
+        put("actions_note", "Everything, with the key that does it.", "הכול, עם המקש שמפעיל אותו.");
+        put("cmd_play", "Play or stop", "ניגון או עצירה");
+        put("cmd_record", "Record", "הקלטה");
+        put("cmd_stop", "Stop", "עצירה");
+        put("cmd_start", "Go to the start", "מעבר להתחלה");
+        put("cmd_end", "Go to the end", "מעבר לסוף");
+        put("cmd_back", "Back one grid step", "צעד רשת אחורה");
+        put("cmd_forward", "On one grid step", "צעד רשת קדימה");
+        put("cmd_back_bar", "Back one bar", "תיבה אחורה");
+        put("cmd_forward_bar", "On one bar", "תיבה קדימה");
+        put("cmd_mark_a", "Mark A here", "סימון A כאן");
+        put("cmd_mark_b", "Mark B here", "סימון B כאן");
+        put("cmd_loop", "Loop between A and B", "לולאה בין A ל-B");
+        put("cmd_click", "Metronome", "מטרונום");
+        put("cmd_snap", "Snap to the grid", "הצמדה לרשת");
+        put("cmd_grid", "Next grid division", "חלוקת רשת הבאה");
+        put("cmd_ripple", "Ripple: edits move what follows", "Ripple: עריכה מזיזה את ההמשך");
+        put("cmd_undo", "Undo", "ביטול");
+        put("cmd_redo", "Redo", "שחזור");
+        put("cmd_split", "Split the region at the head", "פיצול הקטע בראש הניגון");
+        put("cmd_delete", "Delete the region", "מחיקת הקטע");
+        put("cmd_cut", "Cut the region", "גזירת הקטע");
+        put("cmd_copy", "Copy the region", "העתקת הקטע");
+        put("cmd_paste", "Paste at the head", "הדבקה בראש הניגון");
+        put("cmd_duplicate", "Duplicate the region", "שכפול הקטע");
+        put("cmd_region_menu", "Region menu", "תפריט הקטע");
+        put("cmd_zoom_in", "Zoom in", "התקרבות");
+        put("cmd_zoom_out", "Zoom out", "התרחקות");
+        put("cmd_zoom_fit", "Show the whole song", "הצגת כל השיר");
+        put("cmd_track_1", "Pick track 1", "בחירת ערוץ 1");
+        put("cmd_track_2", "Pick track 2", "בחירת ערוץ 2");
+        put("cmd_track_3", "Pick track 3", "בחירת ערוץ 3");
+        put("cmd_track_4", "Pick track 4", "בחירת ערוץ 4");
+        put("cmd_arm_1", "Arm track 1", "הקלטה לערוץ 1");
+        put("cmd_arm_2", "Arm track 2", "הקלטה לערוץ 2");
+        put("cmd_arm_3", "Arm track 3", "הקלטה לערוץ 3");
+        put("cmd_arm_4", "Arm track 4", "הקלטה לערוץ 4");
+        put("cmd_mute", "Mute the track", "השתקת הערוץ");
+        put("cmd_solo", "Solo the track", "סולו לערוץ");
+        put("cmd_track_menu", "Track menu", "תפריט הערוץ");
+        put("cmd_actions", "What can be done\u2026", "מה אפשר לעשות\u2026");
+        put("cmd_help", "Guide", "מדריך");
+        put("cmd_menu", "Main menu", "התפריט הראשי");
+        put("pick_a_region", "Tap a region first.", "קודם מקישים על קטע.");
+        put("ripple_on", "Ripple on: taking audio out closes the gap, pasting pushes the rest along.",
+                "Ripple דלוק: הוצאת אודיו סוגרת את הרווח, והדבקה דוחפת את ההמשך.");
+        put("ripple_off", "Ripple off: edits leave the rest where it is.", "Ripple כבוי: עריכה משאירה את השאר במקום.");
+        put("desk_hello", "Big screen: the toolbar, the grid and the keyboard are on. Press / for the list of what the keys do.",
+                "מסך גדול: סרגל הכלים, הרשת והמקלדת פעילים. מקש / פותח את רשימת הפעולות.");
+        put("snap_label", "SNAP", "SNAP");
+        put("ripple_label", "RIPPLE", "RIPPLE");
+        put("actions_label", "ACTIONS", "פעולות");
+
         put("edit_hint", "Set A and B, then hold the tape window \u2014 or use the menu.", "הצב A ו-B, ואז לחיצה ארוכה על חלון הטייפ \u2014 או דרך התפריט.");
 
         // Main menu
@@ -236,6 +291,10 @@ public final class Strings {
         put("set_theme_dark", "Dark", "כהה");
         put("set_awake", "Keep the screen on while the app is open", "להשאיר את המסך דלוק כשהאפליקציה פתוחה");
         put("set_haptics", "Vibrate lightly on buttons", "רטט קל בלחיצה על כפתורים");
+        put("set_desk", "Big-screen features", "תכונות מסך גדול");
+        put("set_desk_auto", "When plugged into a screen", "כשמחובר למסך");
+        put("set_desk_on", "Always on", "תמיד דלוק");
+        put("set_desk_off", "Always off", "תמיד כבוי");
 
         // Tempo
         put("tempo_title", "Tempo (BPM)", "טמפו (BPM)");

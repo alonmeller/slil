@@ -37,6 +37,12 @@ public final class SessionState {
     public volatile boolean loop, punch, layer;
     public volatile long position;
     public volatile boolean barsCounter;
+    /** Edits and drags land on the grid. */
+    public volatile boolean snap = true;
+    /** Which grid: an index into {@link #GRID}. */
+    public volatile int grid = 2;
+    /** Taking audio out or putting it in moves everything after it along. */
+    public volatile boolean ripple;
     public volatile double zoom = 480;      // frames per reference pixel
 
     public volatile long created, modified;
@@ -52,6 +58,18 @@ public final class SessionState {
     }
 
     public double barFrames() { return beatFrames() * Math.max(1, beats); }
+
+    /** The grid divisions, in beats, and what they are called. */
+    public static final double[] GRID = {4, 2, 1, 0.5, 0.25, 1.0 / 3};
+    public static final String[] GRID_NAME = {"1/1", "1/2", "1/4", "1/8", "1/16", "1/4T"};
+
+    /** Frames between two lines of the grid. */
+    public double gridFrames() {
+        int i = Math.max(0, Math.min(GRID.length - 1, grid));
+        return Math.max(1, GRID[i] * beatFrames());
+    }
+
+    public String gridName() { return GRID_NAME[Math.max(0, Math.min(GRID.length - 1, grid))]; }
 
     public boolean marksValid() { return markA >= 0 && markB - markA >= Const.SR / 5; }
 
@@ -76,6 +94,7 @@ public final class SessionState {
         m.put("markA", markA); m.put("markB", markB);
         m.put("loop", loop); m.put("punch", punch); m.put("layer", layer);
         m.put("position", position); m.put("barsCounter", barsCounter); m.put("zoom", zoom);
+        m.put("snap", snap); m.put("grid", grid); m.put("ripple", ripple);
         List<Object> ts = new ArrayList<>();
         for (TrackState t : tracks) ts.add(t.toMap());
         m.put("tracks", ts);
@@ -107,6 +126,9 @@ public final class SessionState {
         loop = Json.bool(m, "loop", false); punch = Json.bool(m, "punch", false); layer = Json.bool(m, "layer", false);
         position = (long) Math.max(0, Json.num(m, "position", 0));
         barsCounter = Json.bool(m, "barsCounter", false);
+        snap = Json.bool(m, "snap", true);
+        grid = (int) Math.max(0, Math.min(GRID.length - 1, Json.num(m, "grid", 2)));
+        ripple = Json.bool(m, "ripple", false);
         zoom = Math.max(16, Math.min(200000, Json.num(m, "zoom", 480)));
         Object ts = m.get("tracks");
         if (ts instanceof List) {

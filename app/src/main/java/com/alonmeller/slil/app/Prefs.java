@@ -43,6 +43,13 @@ public final class Prefs {
     public boolean seenHelp() { return sp.getBoolean("seenHelp", false); }
     public void setSeenHelp(boolean v) { sp.edit().putBoolean("seenHelp", v).apply(); }
 
+    /** Desk features: 0 decides for itself, 1 always on, 2 always off. */
+    public int deskMode() { return sp.getInt("desk", 0); }
+    public void setDeskMode(int v) { sp.edit().putInt("desk", v).apply(); }
+
+    public boolean seenDeskHint() { return sp.getBoolean("seenDesk", false); }
+    public void setSeenDeskHint(boolean v) { sp.edit().putBoolean("seenDesk", v).apply(); }
+
     public boolean seenPhonesHint() { return sp.getBoolean("seenPhones", false); }
     public void setSeenPhonesHint(boolean v) { sp.edit().putBoolean("seenPhones", v).apply(); }
 }

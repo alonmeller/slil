@@ -68,6 +68,17 @@ public final class Preview {
         p.tab = 1;
         shot(p, out, "landscape-master", 2340, 1080, 3f);
         p.tab = 0;
+
+        // A phone on a monitor through Samsung DeX: the toolbar, the grid and the status line.
+        p.desk = true;
+        st.ripple = true;
+        shot(p, out, "desk", 1920, 1080, 1f);
+        p.theme = Theme.dark();
+        shot(p, out, "desk-dark", 2560, 1440, 1.25f);
+        p.theme = Theme.light();
+        p.desk = false;
+        st.ripple = false;
+
         e.shutdown();
         s.close();
         deleteTree(dir);
@@ -125,6 +136,12 @@ public final class Preview {
         @Override public void regionTrim(int t, long a, long b, long f, long e) { }
         @Override public void regionMove(int t, long a, long b, long s) { }
         @Override public void regionRepeat(int t, long a, long b, int c) { }
+        @Override public void regionDelete(int t, long a, long b) { }
+        @Override public void regionCopy(int t, long a, long b, boolean d) { }
+        @Override public void regionPaste(int t, long at) { }
+        @Override public void regionDuplicate(int t, long a, long b) { }
+        @Override public void regionSplit(int t, long f) { }
+        @Override public void openActionList() { }
         @Override public void toast(String key) { }
         @Override public void haptic() { }
     }

@@ -42,6 +42,12 @@ public class PanelTest implements Panel.Host {
     @Override public void regionTrim(int t, long a, long b, long f, long e) { calls.add("trim" + t + ":" + f + ":" + e); }
     @Override public void regionMove(int t, long a, long b, long s) { calls.add("move" + t + ":" + s); }
     @Override public void regionRepeat(int t, long a, long b, int c) { calls.add("repeat" + t + ":" + c); }
+    @Override public void regionDelete(int t, long a, long b) { calls.add("del" + t + ":" + a + ":" + b); }
+    @Override public void regionCopy(int t, long a, long b, boolean d) { calls.add((d ? "cut" : "copy") + t + ":" + a + ":" + b); }
+    @Override public void regionPaste(int t, long at) { calls.add("paste" + t + ":" + at); }
+    @Override public void regionDuplicate(int t, long a, long b) { calls.add("dup" + t + ":" + a + ":" + b); }
+    @Override public void regionSplit(int t, long f) { calls.add("split" + t + ":" + f); }
+    @Override public void openActionList() { calls.add("actions"); }
     @Override public void toast(String key) { calls.add("toast:" + key); }
     @Override public void haptic() { }
 
@@ -614,6 +620,178 @@ public class PanelTest implements Panel.Host {
         int n = 0;
         for (String c : calls) if (c.equals("track0")) n++;
         assertEquals(1, n);
+    }
+
+    @Test public void theKeyboardDrivesTheTransportAndTheGrid() {
+        panel.layout(1080, 2130, 3f);
+        SessionState st = rig.s.state;
+        st.bpm = 120;                       // a quarter note is half a second
+        st.snap = true; st.grid = 2;        // and the grid is set to quarter notes
+
+        assertTrue(panel.key(Keys.SPACE, 0));
+        assertEquals(Engine.PLAYING, rig.e.state());
+        panel.key(Keys.SPACE, 0);
+        assertEquals(Engine.STOPPED, rig.e.state());
+
+        rig.e.locate(5 * SR);
+        panel.key(Keys.HOME, 0);
+        assertEquals(0, rig.e.position(), 0);
+
+        // One grid step at a time, then a whole bar at a time.
+        panel.key(Keys.RIGHT, 0);
+        assertEquals("a quarter note on", SR / 2, rig.e.position(), 1);
+        panel.key(Keys.RIGHT, Keys.SHIFT);
+        assertEquals("the next bar", 2 * SR, rig.e.position(), 1);
+        panel.key(Keys.LEFT, 0);
+        assertEquals("a quarter note back", 1.5 * SR, rig.e.position(), 1);
+
+        // The marks and the loop.
+        rig.e.locate(2 * SR);
+        panel.key(Keys.BRACKET_L, 0);
+        assertEquals(2 * SR, st.markA, 1);
+        rig.e.locate(6 * SR);
+        panel.key(Keys.BRACKET_R, 0);
+        assertEquals(6 * SR, st.markB, 1);
+        panel.key(Keys.L, 0);
+        assertTrue("the loop is on between the marks", st.loop);
+
+        // The grid, snapping and ripple edit.
+        panel.key(Keys.G, 0);
+        assertFalse(st.snap);
+        int before = st.grid;
+        panel.key(Keys.G, Keys.SHIFT);
+        assertNotEquals(before, st.grid);
+        panel.key(Keys.F, 0);
+        assertTrue(st.ripple);
+        assertTrue(calls.contains("toast:ripple_on"));
+
+        // Zoom out and back in again.
+        double z = st.zoom;
+        panel.key(Keys.MINUS, 0);
+        assertTrue("it zoomed out", st.zoom > z);
+        panel.key(Keys.PLUS, 0);
+        assertEquals(z, st.zoom, z * 0.01);
+
+        assertTrue(panel.key(Keys.SLASH, 0));
+        assertTrue(calls.contains("actions"));
+        assertFalse("a key the panel has no use for is left alone", panel.key(Keys.J, 0));
+    }
+
+    @Test public void theKeyboardWorksOnTheRegionThatIsPickedOut() {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        float py = laneY(tl, 1);
+        press(frameX(tl, 6 * SR), py);
+        release(frameX(tl, 6 * SR), py);
+        assertEquals(1, panel.selTrack);
+        calls.clear();
+
+        panel.key(Keys.DEL, 0);
+        assertCall("del1:" + 4 * SR + ":" + 9 * SR);
+        calls.clear();
+        panel.key(Keys.C, Keys.CTRL);
+        assertCall("copy1:" + 4 * SR + ":" + 9 * SR);
+        calls.clear();
+        panel.key(Keys.X, Keys.CTRL);
+        assertCall("cut1:" + 4 * SR + ":" + 9 * SR);
+        calls.clear();
+        panel.key(Keys.D, Keys.CTRL);
+        assertCall("dup1:" + 4 * SR + ":" + 9 * SR);
+        calls.clear();
+        panel.key(Keys.ENTER, Keys.CTRL);
+        assertCall("region1@" + 4 * SR);
+        calls.clear();
+
+        rig.e.locate(6 * SR);
+        panel.key(Keys.S, 0);
+        assertCall("split1:" + 6 * SR);
+        calls.clear();
+        panel.key(Keys.V, Keys.CTRL);
+        assertCall("paste1:" + 6 * SR);
+        calls.clear();
+
+        // Mute and solo follow the track that is picked out.
+        panel.key(Keys.M, 0);
+        assertTrue(rig.s.state.tracks[1].mute);
+        panel.key(Keys.M, Keys.SHIFT);
+        assertTrue(rig.s.state.tracks[1].solo);
+
+        // A number key picks a track; with control it arms it.
+        panel.key(Keys.N1, 0);
+        assertEquals("the first track, all of it", 0, panel.selTrack);
+        assertEquals(0, panel.selFrom);
+        panel.key(Keys.N4, 0);
+        assertEquals("an empty track has no region to pick", -1, panel.selTrack);
+        calls.clear();
+        panel.key(Keys.N3, Keys.CTRL);
+        assertTrue(calls.contains("arm2"));
+
+        // With nothing picked out, the region keys say so rather than acting.
+        panel.clearSelection();
+        calls.clear();
+        panel.key(Keys.DEL, 0);
+        assertTrue(calls.contains("toast:pick_a_region"));
+    }
+
+    @Test public void theWheelSlidesTheTapeAndZoomsWithControl() {
+        panel.layout(1080, 2130, 3f);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        rig.e.locate(10 * SR);
+        float px = tl.x + tl.w / 2, py = laneY(tl, 0);
+
+        double pos = rig.e.position();
+        assertTrue(panel.wheel(px, py, 1f, false));
+        assertTrue("it slid back", rig.e.position() < pos - SR * 0.01);
+        panel.wheel(px, py, -1f, false);
+        assertEquals("and forward again", pos, rig.e.position(), 2);
+
+        double z = rig.s.state.zoom;
+        double under = frameUnder(tl, px);
+        panel.wheel(px, py, 1f, true);
+        assertTrue("it zoomed in", rig.s.state.zoom < z);
+        assertEquals("what was under the pointer stayed there", under, frameUnder(tl, px), SR * 0.02);
+
+        assertFalse("the wheel over the strips is not ours", panel.wheel(px, panel.height - 10, 1f, false));
+    }
+
+    /** The frame the tape shows at screen position {@code px}. */
+    private double frameUnder(Timeline tl, float px) {
+        return rig.e.position() + (px - (tl.x + tl.w * 0.34f)) * rig.s.state.zoom / panel.u;
+    }
+
+    @Test public void theOtherMouseButtonOpensTheRegionMenu() {
+        panel.layout(1080, 2130, 3f);
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        rig.e.locate(4 * SR);
+        Timeline tl = (Timeline) find(Timeline.class, 0);
+        assertTrue(panel.secondaryClick(frameX(tl, 6 * SR), laneY(tl, 1)));
+        assertCall("region1@" + 6 * SR);
+        assertEquals(1, panel.selTrack);
+    }
+
+    @Test public void aDeskGetsItsToolbarAndAStatusLine() {
+        panel.desk = true;
+        panel.layout(1920, 1080, 1f);
+        assertTrue("side by side, not rows", panel.wide);
+        assertFalse(panel.rows);
+
+        rig.s.state.tracks[1].splits = new long[] {4 * SR, 9 * SR};
+        panel.select(1, 4 * SR, 9 * SR);
+        rig.s.state.markA = 0; rig.s.state.markB = 8 * SR;
+        TestGfx g = render("desk");
+        String t = g.texts.toString();
+        assertTrue("the grid is on the status line", t.contains("SNAP 1/4"));
+        assertTrue("so is the picked region", t.contains("Bass"));
+        assertTrue("and the A–B span", t.contains("A–B"));
+
+        tap(button("SNAP"));
+        assertFalse(rig.s.state.snap);
+        tap(button("RIPPLE"));
+        assertTrue(rig.s.state.ripple);
+        tap(button(Strings.get("actions_label")));
+        assertTrue(calls.contains("actions"));
     }
 
     @Test public void metronomeControls() {

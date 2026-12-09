@@ -71,6 +71,7 @@ public class Timeline extends Widget {
         if (x0 > x) g.fillRect(x, y + rh, Math.min(x0, x + w), y + h, Theme.mix(th.screen, 0xFF000000, 0.45f));
 
         drawRuler(g, ui, st, fpp, pos);
+        if (p.desk) drawGrid(g, ui);
 
         boolean anySolo = false;
         for (int t = 0; t < Const.TRACKS; t++) anySolo |= st.tracks[t].solo;
@@ -301,10 +302,11 @@ public class Timeline extends Widget {
 
     private double snap(Ui ui, double frame) {
         SessionState st = p.st();
-        if (!(st.click || st.barsCounter)) return frame;
-        double beat = st.beatFrames();
-        double near = Math.rint(frame / beat) * beat;
-        return Math.abs(near - frame) / fpp(ui) < 10 * ui.u ? near : frame;
+        if (!st.snap) return frame;
+        double step = st.gridFrames();
+        double near = Math.rint(frame / step) * step;
+        // Only when the grid line is close enough to have been aimed at.
+        return Math.abs(near - frame) / fpp(ui) < 14 * ui.u ? near : frame;
     }
 
     private int laneAt(Ui ui, float py) {
@@ -537,6 +539,49 @@ public class Timeline extends Widget {
         } else {
             lastTap = ui.time;
             pick(ui, t, f);
+        }
+    }
+
+    /** The wheel turned: slide the tape, or zoom about the pointer with the control key. */
+    void wheel(Ui ui, float px, float amount, boolean ctrl) {
+        SessionState st = p.st();
+        if (ctrl) {
+            double under = frameAt(ui, px);
+            double k = amount > 0 ? 1 / 1.25 : 1.25;
+            st.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, st.zoom * k));
+            // Keep whatever was under the pointer where it was.
+            double after = frameAt(ui, px);
+            p.engine.locate((long) Math.max(0, p.engine.position() + (under - after)));
+        } else {
+            p.engine.locate((long) Math.max(0, p.engine.position() - amount * 8 * fpp(ui) * ui.u));
+        }
+        p.changed();
+    }
+
+    /** The other mouse button, or a long press on a desk: open the menu for this spot. */
+    void openMenuAt(Ui ui, float px, float py) {
+        int t = laneAt(ui, py);
+        if (t < 0) return;
+        long f = (long) Math.max(0, frameAt(ui, px));
+        pick(ui, t, f);
+        p.host.openRegion(t, f);
+    }
+
+    /** The grid, drawn behind the tracks on a big screen. */
+    void drawGrid(Gfx g, Ui ui) {
+        SessionState st = p.st();
+        if (!st.snap) return;
+        float u = ui.u, rh = rulerH(ui);
+        double fpp = fpp(ui), step = st.gridFrames();
+        if (step / fpp < 7 * u) return;
+        double left = frameAt(ui, x), right = frameAt(ui, x + w);
+        long k0 = (long) Math.max(0, Math.ceil(left / step)), k1 = (long) Math.floor(right / step);
+        double bar = st.barFrames();
+        for (long k = k0; k <= k1; k++) {
+            float gx = xOf(ui, k * step);
+            boolean onBar = Math.abs(Math.rint(k * step / bar) * bar - k * step) < step / 2;
+            g.fillRect(gx, y + rh, gx + Math.max(1, 0.7f * u), y + h,
+                    Theme.alpha(ui.theme.screenInk, onBar ? 36 : 18));
         }
     }
 

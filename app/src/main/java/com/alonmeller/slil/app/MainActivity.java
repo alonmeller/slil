@@ -31,6 +31,7 @@ import com.alonmeller.slil.core.model.Fades;
 import com.alonmeller.slil.core.model.Regions;
 import com.alonmeller.slil.core.model.SessionStore;
 import com.alonmeller.slil.core.model.TrackState;
+import com.alonmeller.slil.ui.Command;
 import com.alonmeller.slil.ui.Panel;
 import com.alonmeller.slil.ui.Strings;
 import com.alonmeller.slil.ui.Theme;
@@ -99,6 +100,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         engine.start();
         openLastSession();
         panel = new Panel(engine, this);
+        panel.desk = onADesk();
         applyTheme();
         view = new PanelView(this, panel);
         setContentView(view);
@@ -154,6 +156,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         super.onStart();
         io.start(micGranted);
         applyKeepAwake();
+        applyDesk();
         tick();
     }
 
@@ -180,6 +183,7 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
         super.onConfigurationChanged(c);
         applyTheme();
         applySystemBars();
+        applyDesk();
         panel.relayout();
     }
 
@@ -236,6 +240,41 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
             Strings.hebrew = "he".equals(lang) || "iw".equals(lang);
         } else {
             Strings.hebrew = l == Prefs.LANG_HE;
+        }
+    }
+
+    /**
+     * Whether to treat this as a desk: a big screen with a pointer and a
+     * keyboard, which is what DeX gives a phone. Samsung says so in a field of
+     * its own; Android says so for a desk dock; and a wide screen with a real
+     * keyboard behaves like one whatever it calls itself.
+     */
+    private boolean onADesk() {
+        int choice = prefs.deskMode();
+        if (choice == 1) return true;
+        if (choice == 2) return false;
+        Configuration c = getResources().getConfiguration();
+        if ((c.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK) return true;
+        try {
+            java.lang.reflect.Field f = Configuration.class.getField("semDesktopModeEnabled");
+            if (f.getInt(c) == 1) return true;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // Not a Samsung, or the field is gone: go by the shape of the screen.
+        }
+        boolean big = c.smallestScreenWidthDp >= 600 && c.screenWidthDp >= 900;
+        boolean keys = c.keyboard == Configuration.KEYBOARD_QWERTY
+                && c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
+        return big && keys;
+    }
+
+    private void applyDesk() {
+        boolean desk = onADesk();
+        if (desk == panel.desk) return;
+        panel.desk = desk;
+        panel.relayout();
+        if (desk && !prefs.seenDeskHint()) {
+            prefs.setSeenDeskHint(true);
+            toast("desk_hello");
         }
     }
 
@@ -526,6 +565,56 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
                 Ops.repeatRegion(engine, track, from, to, copies, pg));
     }
 
+    @Override public void regionDelete(int track, long from, long to) {
+        // With ripple on, what follows moves up to fill the gap.
+        if (session.state.ripple) {
+            runJob(Strings.get("working"), pg -> Ops.cutRange(engine, new int[] {track}, from, to, pg));
+        } else {
+            runJob(null, pg -> Ops.deleteRegion(engine, track, from, to, pg));
+        }
+    }
+
+    @Override public void regionCopy(int track, long from, long to, boolean andDelete) {
+        runJob(null, pg -> {
+            long n = Ops.copyRegion(session, track, from, to, clipFile());
+            main.post(() -> toastText(Strings.get("region_copied", Timeline.clock(n / (double) Const.SR, true))));
+            if (andDelete) {
+                if (session.state.ripple) Ops.cutRange(engine, new int[] {track}, from, to, pg);
+                else Ops.deleteRegion(engine, track, from, to, pg);
+            }
+        });
+    }
+
+    @Override public void regionPaste(int track, long at) {
+        if (!hasClip()) { toast("region_nothing_copied"); return; }
+        final boolean insert = session.state.ripple;
+        runJob(null, pg -> Ops.pasteAt(engine, track, at, clipFile(), insert, pg));
+    }
+
+    @Override public void regionDuplicate(int track, long from, long to) {
+        runJob(Strings.get("working"), pg -> Ops.duplicateRange(engine, new int[] {track}, from, to, pg));
+    }
+
+    @Override public void regionSplit(int track, long frame) {
+        runJob(null, pg -> {
+            if (!Ops.splitAt(engine, track, frame)) main.post(() -> toast("region_cannot_split"));
+        });
+    }
+
+    /** Everything the app can do, with its shortcut beside it. */
+    @Override public void openActionList() {
+        List<Command> all = panel.commands();
+        List<String> items = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        for (Command c : all) {
+            String key = c.shortcut();
+            String mark = c.lit != null && c.lit.get() ? "\u2713  " : "";
+            items.add(mark + Strings.get(c.id) + (key.isEmpty() ? "" : "\u2003\u00B7\u2003" + key));
+            acts.add(c.run);
+        }
+        Dialogs.menu(this, Strings.get("actions_title"), Strings.get("actions_note"), items, i -> acts.get(i).run());
+    }
+
     /** Runs an effect over one region and keeps the shown region in step. */
     private void fx(int track, long from, long to, RegionFx effect) {
         runJob(Strings.get("working"), pg -> Ops.applyFx(engine, track, from, to, effect, pg));
@@ -779,6 +868,15 @@ public final class MainActivity extends Activity implements Panel.Host, Engine.L
             applyKeepAwake();
         });
         add(items, acts, (prefs.haptics() ? "✓  " : "    ") + Strings.get("set_haptics"), () -> prefs.setHaptics(!prefs.haptics()));
+        String[] desks = {"set_desk_auto", "set_desk_on", "set_desk_off"};
+        for (int i = 0; i < desks.length; i++) {
+            final int k = i;
+            add(items, acts, (prefs.deskMode() == i ? "✓  " : "    ") + Strings.get("set_desk") + ": " + Strings.get(desks[i]), () -> {
+                prefs.setDeskMode(k);
+                panel.desk = onADesk();
+                panel.relayout();
+            });
+        }
         Dialogs.menu(this, Strings.get("settings_title"), items, i -> acts.get(i).run());
     }
 
